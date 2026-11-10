@@ -26,6 +26,8 @@ import { otpService } from '../services/otpService';
 import { accountService } from '../services/accountService';
 import { CinemaSpinner } from '../components/CinemaSpinner';
 import { InCardSuccessLoader } from '../components/InCardSuccessLoader';
+import authBgImg from '../assets/auth-bg.png';
+import logoImg from '../assets/logo.png';
 
 // Noticeable High-Contrast Crimson & White Spinner with Neon Ambient Core
 const NoticeableSpinner: React.FC<{ text?: string }> = ({ text = 'Verifying Passcode...' }) => (
@@ -627,7 +629,7 @@ export const AuthPage: React.FC = () => {
       {/* 4K Cinematic Background (Compact & Perfectly Fitted for all devices) */}
       <div className="fixed inset-0 z-0 bg-[#000000] flex items-center justify-center overflow-hidden pointer-events-none">
         <img
-          src="/auth-bg.png"
+          src={authBgImg}
           alt="Cinema Background"
           className="w-full h-full max-w-[1920px] max-h-screen object-contain object-center select-none"
         />
@@ -643,7 +645,7 @@ export const AuthPage: React.FC = () => {
         <div className="flex items-center gap-2.5">
           <div className="relative w-8 h-8 sm:w-9 sm:h-9 flex items-center justify-center">
             <img
-              src="/logo.png"
+              src={logoImg}
               alt="Cinema Logo"
               className="w-full h-full object-contain drop-shadow-[0_0_14px_rgba(229,9,20,0.9)]"
             />
@@ -783,7 +785,7 @@ export const AuthPage: React.FC = () => {
               <div className="flex flex-col items-center text-center mb-4">
                 <div className="relative w-11 h-11 rounded-full bg-red-950/40 border border-red-500/40 flex items-center justify-center mb-2 shadow-[0_0_20px_rgba(229,9,20,0.45)]">
                   <img
-                    src="/logo.png"
+                    src={logoImg}
                     alt="Cinema Logo"
                     className="w-7 h-7 object-contain drop-shadow-[0_0_8px_rgba(229,9,20,0.9)]"
                   />

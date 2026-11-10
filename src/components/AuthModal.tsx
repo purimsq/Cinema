@@ -23,6 +23,7 @@ import {
   sendPasswordResetEmail,
   updateProfile,
 } from '../services/firebase';
+import logoImg from '../assets/logo.png';
 import { otpService } from '../services/otpService';
 import { cloudSync } from '../services/cloudSync';
 import { useCinemaStore } from '../store/useCinemaStore';
@@ -377,7 +378,7 @@ export const AuthModal: React.FC = () => {
         {/* Header Branding */}
         <div className="flex flex-col items-center text-center mb-6">
           <div className="w-12 h-12 rounded-2xl bg-red-600/10 border border-red-600/30 flex items-center justify-center mb-3 shadow-[0_0_20px_rgba(229,9,20,0.3)]">
-            <img src="/logo.png" alt="Cinema Logo" className="w-7 h-7 object-contain" />
+            <img src={logoImg} alt="Cinema Logo" className="w-7 h-7 object-contain" />
           </div>
 
           <h2 className="text-2xl font-black tracking-tight text-white font-sans">

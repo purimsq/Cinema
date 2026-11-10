@@ -1,3 +1,10 @@
+import logoAvatar from '../assets/logo.png';
+import crimsonOni from '../assets/avatars/crimson-oni.png';
+import neonRonin from '../assets/avatars/neon-ronin.png';
+import valkyriePrime from '../assets/avatars/valkyrie-prime.png';
+import ghostPhantom from '../assets/avatars/ghost-phantom.png';
+import mechaCommander from '../assets/avatars/mecha-commander.png';
+
 export interface CinemaAvatar {
   id: string;
   name: string;
@@ -9,7 +16,7 @@ export const AVATAR_PRESETS: CinemaAvatar[] = [
   {
     id: 'cinema-dragon',
     name: 'Crimson Dragon',
-    url: '/logo.png',
+    url: logoAvatar,
     category: 'Official',
   },
   {
@@ -21,31 +28,31 @@ export const AVATAR_PRESETS: CinemaAvatar[] = [
   {
     id: 'crimson-oni',
     name: 'Crimson Oni',
-    url: '/avatars/crimson-oni.png',
+    url: crimsonOni,
     category: 'Neon Demon',
   },
   {
     id: 'neon-ronin',
     name: 'Neon Ronin',
-    url: '/avatars/neon-ronin.png',
+    url: neonRonin,
     category: 'Stealth Shinobi',
   },
   {
     id: 'valkyrie-prime',
     name: 'Valkyrie Prime',
-    url: '/avatars/valkyrie-prime.png',
+    url: valkyriePrime,
     category: 'Cybernetic',
   },
   {
     id: 'ghost-phantom',
     name: 'Ghost Phantom',
-    url: '/avatars/ghost-phantom.png',
+    url: ghostPhantom,
     category: 'Shadow Specter',
   },
   {
     id: 'mecha-commander',
     name: 'Mecha Commander',
-    url: '/avatars/mecha-commander.png',
+    url: mechaCommander,
     category: 'Dark Armor',
   },
   {
@@ -56,7 +63,8 @@ export const AVATAR_PRESETS: CinemaAvatar[] = [
   },
 ];
 
-export const DEFAULT_AVATAR_URL = '/logo.png';
+export const DEFAULT_AVATAR_URL = logoAvatar;
+
 
 /**
  * Allocates a random cinematic avatar preset upon signup

@@ -1,4 +1,5 @@
 import React from 'react';
+import logoImg from '../assets/logo.png';
 
 interface CinemaSpinnerProps {
   size?: 'sm' | 'md' | 'lg' | 'xl';
@@ -66,7 +67,7 @@ export const CinemaSpinner: React.FC<CinemaSpinnerProps> = ({
         {/* Center Dragon Logo Badge */}
         <div className="relative z-10 flex items-center justify-center pointer-events-none">
           <img
-            src="/logo.png"
+            src={logoImg}
             alt="Cinema"
             className={`${dimensions.logo} object-contain drop-shadow-[0_0_8px_rgba(229,9,20,0.9)]`}
           />

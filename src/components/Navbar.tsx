@@ -4,6 +4,7 @@ import { Search, ChevronDown, Home, Film, Tv, TrendingUp, Bookmark, ArrowLeft, X
 import { useCinemaStore } from '../store/useCinemaStore';
 import { useAuthStore } from '../store/useAuthStore';
 import { ProfileDropdown } from './ProfileDropdown';
+import logoImg from '../assets/logo.png';
 
 interface NavbarProps {
   onOpenSettings: () => void;
@@ -104,7 +105,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             {/* Crimson Dragon Logo */}
             <div className="relative w-10 h-10 sm:w-11 sm:h-11 flex items-center justify-center">
               <img
-                src="/logo.png"
+                src={logoImg}
                 alt="Cinema Logo"
                 className="w-full h-full object-contain drop-shadow-[0_0_16px_rgba(229,9,20,0.85)] group-hover:scale-110 transition-transform duration-200"
               />
