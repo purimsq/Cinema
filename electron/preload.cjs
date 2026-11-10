@@ -13,4 +13,6 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.on('window-maximized-state', listener);
     return () => ipcRenderer.removeListener('window-maximized-state', listener);
   },
+  sendOtpEmail: (payload) => ipcRenderer.invoke('send-otp-email', payload),
+  sendWelcomeEmail: (payload) => ipcRenderer.invoke('send-welcome-email', payload),
 });

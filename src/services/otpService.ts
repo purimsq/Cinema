@@ -55,7 +55,25 @@ export const otpService = {
       // Save pending OTP record in session storage for verification
       sessionStorage.setItem(STORAGE_KEY, JSON.stringify(record));
 
-      // Call the Vercel API endpoint for sending OTP email
+      // 1. Direct native mailer if running in Electron desktop app
+      if (typeof window !== 'undefined' && window.electronAPI?.sendOtpEmail) {
+        try {
+          const directResult = await window.electronAPI.sendOtpEmail({
+            email: cleanEmail,
+            otp: code,
+            type,
+            name: name?.trim(),
+          });
+          if (directResult && directResult.success) {
+            return { success: true };
+          }
+          console.warn('[OTP Service] Native mailer fallback to Vercel API:', directResult?.error);
+        } catch (nativeErr) {
+          console.warn('[OTP Service] Native mailer failed, falling back to Vercel API:', nativeErr);
+        }
+      }
+
+      // 2. Call the Vercel API endpoint for sending OTP email (web or desktop fallback)
       const res = await fetch(`${VERCEL_EMAIL_API_BASE}/api/send-otp`, {
         method: 'POST',
         headers: {
@@ -154,6 +172,25 @@ export const otpService = {
     email: string,
     name?: string
   ): Promise<{ success: boolean; error?: string }> {
+    const cleanEmail = email.trim().toLowerCase();
+    const cleanName = name?.trim();
+
+    // 1. Direct native mailer if running in Electron
+    if (typeof window !== 'undefined' && window.electronAPI?.sendWelcomeEmail) {
+      try {
+        const directResult = await window.electronAPI.sendWelcomeEmail({
+          email: cleanEmail,
+          name: cleanName,
+        });
+        if (directResult && directResult.success) {
+          return { success: true };
+        }
+      } catch (nativeErr) {
+        console.warn('[Welcome Email Notice] Native mailer fallback to Vercel API:', nativeErr);
+      }
+    }
+
+    // 2. Vercel API endpoint
     try {
       const res = await fetch(`${VERCEL_EMAIL_API_BASE}/api/send-welcome`, {
         method: 'POST',
@@ -161,8 +198,8 @@ export const otpService = {
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          email: email.trim().toLowerCase(),
-          name: name?.trim(),
+          email: cleanEmail,
+          name: cleanName,
         }),
       });
 

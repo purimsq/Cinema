@@ -9,6 +9,8 @@ interface ElectronAPI {
   toggleFullscreen: () => void;
   isMaximized?: () => Promise<boolean>;
   onMaximizedChange?: (callback: (isMax: boolean) => void) => () => void;
+  sendOtpEmail?: (payload: { email: string; otp: string; type?: string; name?: string }) => Promise<{ success: boolean; error?: string }>;
+  sendWelcomeEmail?: (payload: { email: string; name?: string }) => Promise<{ success: boolean; error?: string }>;
 }
 
 interface Window {
