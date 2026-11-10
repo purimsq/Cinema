@@ -241,11 +241,30 @@ function createWindow() {
     // Packaged production build
     const indexPath = path.join(__dirname, '../dist/index.html');
     console.log('[Cinema Electron] Loading local production bundle:', indexPath);
-    mainWindow.loadFile(indexPath).catch(() => {
-      console.log('[Cinema Electron] Falling back to remote Vercel production domain');
+    mainWindow.loadFile(indexPath).catch((err) => {
+      console.error('[Cinema Electron] Error loading local bundle, falling back to Vercel:', err);
       mainWindow.loadURL('https://cinema-three-alpha.vercel.app');
     });
   }
+
+  // Developer tools toggle (F12 or Ctrl+Shift+I) for diagnostics
+  mainWindow.webContents.on('before-input-event', (event, input) => {
+    if (input.key === 'F12' || (input.control && input.shift && input.key.toLowerCase() === 'i')) {
+      if (mainWindow.webContents.isDevToolsOpened()) {
+        mainWindow.webContents.closeDevTools();
+      } else {
+        mainWindow.webContents.openDevTools({ mode: 'detach' });
+      }
+    }
+  });
+
+  mainWindow.webContents.on('did-fail-load', (event, errorCode, errorDescription, validatedURL) => {
+    console.error('[Cinema Electron Shield] did-fail-load:', errorCode, errorDescription, validatedURL);
+  });
+
+  mainWindow.webContents.on('render-process-gone', (event, details) => {
+    console.error('[Cinema Electron Shield] Renderer process gone:', details);
+  });
 
   mainWindow.once('ready-to-show', () => {
     mainWindow.show();
