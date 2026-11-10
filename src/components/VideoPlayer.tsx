@@ -1,4 +1,5 @@
 import React, { useRef, useState, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Play,
   Pause,
@@ -77,6 +78,20 @@ export const VideoPlayer: React.FC = () => {
   useEffect(() => {
     if (isPlayerOpen && containerRef.current) {
       containerRef.current.focus();
+    }
+  }, [isPlayerOpen]);
+
+  // Lock body and html scrolling when player is open so page behind never scrolls
+  useEffect(() => {
+    if (isPlayerOpen) {
+      const prevBodyOverflow = document.body.style.overflow;
+      const prevHtmlOverflow = document.documentElement.style.overflow;
+      document.body.style.overflow = 'hidden';
+      document.documentElement.style.overflow = 'hidden';
+      return () => {
+        document.body.style.overflow = prevBodyOverflow;
+        document.documentElement.style.overflow = prevHtmlOverflow;
+      };
     }
   }, [isPlayerOpen]);
 
@@ -558,6 +573,11 @@ export const VideoPlayer: React.FC = () => {
   };
 
   const toggleFullscreen = () => {
+    if (window.electronAPI?.toggleFullscreen) {
+      window.electronAPI.toggleFullscreen();
+      setIsFullscreen(!isFullscreen);
+      return;
+    }
     if (!containerRef.current) return;
     if (!document.fullscreenElement) {
       containerRef.current.requestFullscreen().then(() => setIsFullscreen(true)).catch(() => {});
@@ -613,7 +633,7 @@ export const VideoPlayer: React.FC = () => {
   const isIntroRange = currentTime >= 10 && currentTime <= 95;
   const seasonsCount = activeItem.numberOfSeasons || 1;
 
-  return (
+  return createPortal(
     <div
       ref={containerRef}
       tabIndex={0}
@@ -621,13 +641,23 @@ export const VideoPlayer: React.FC = () => {
       onMouseDown={resetControlsTimeout}
       onTouchStart={resetControlsTimeout}
       onWheel={resetControlsTimeout}
-      className={`fixed inset-0 z-50 bg-black flex items-center justify-center select-none overflow-hidden outline-none ${
+      className={`fixed inset-0 w-screen h-screen max-w-full max-h-full z-[9999] bg-black flex items-center justify-center select-none overflow-hidden outline-none ${
         !showControls ? 'cursor-none' : 'cursor-default'
       }`}
+      style={{
+        width: '100vw',
+        height: '100vh',
+        maxWidth: '100vw',
+        maxHeight: '100vh',
+        top: 0,
+        left: 0,
+        right: 0,
+        bottom: 0,
+      }}
     >
       {/* 1. ACTUAL STREAM PLAYBACK ENGINE */}
       {isEmbedMode ? (
-        <div className="relative w-full h-full flex items-center justify-center bg-black">
+        <div className="relative w-full h-full max-w-full max-h-full flex items-center justify-center bg-black overflow-hidden">
           {/* Multi-Server Embedded Stream Player (VidLink, VidSrc, EmbedSu, AutoEmbed, 2Embed) */}
           <iframe
             ref={iframeRef}
@@ -637,7 +667,7 @@ export const VideoPlayer: React.FC = () => {
             allow="autoplay *; fullscreen *; encrypted-media *; picture-in-picture *"
             allowFullScreen
             referrerPolicy="origin"
-            className="w-full h-full border-0 bg-black pointer-events-auto"
+            className="w-full h-full max-w-full max-h-full border-0 bg-black pointer-events-auto object-contain"
           />
         </div>
       ) : (
@@ -666,7 +696,7 @@ export const VideoPlayer: React.FC = () => {
           }}
           onClick={togglePlay}
           onDoubleClick={toggleFullscreen}
-          className="w-full h-full object-contain cursor-pointer"
+          className="w-full h-full max-w-full max-h-full object-contain cursor-pointer"
         />
       )}
 
@@ -834,14 +864,14 @@ export const VideoPlayer: React.FC = () => {
 
       {/* Overlay HUD Controls (Appears on Hover, Mousemove, Click, Scroll; Smoothly Fades Out) */}
       <div
-        className={`absolute inset-0 flex flex-col justify-between pointer-events-none transition-opacity duration-300 z-30 ${
+        className={`fixed inset-0 w-full h-full max-w-full max-h-full flex flex-col justify-between pointer-events-none transition-opacity duration-300 z-30 ${
           showControls || showSourceMenu || showEpisodeDrawer || showSettingsMenu
             ? 'opacity-100'
             : 'opacity-0'
         } bg-gradient-to-b from-black/90 via-transparent to-black/90`}
       >
         {/* Top Compact Header Bar */}
-        <div className="p-4 sm:p-5 flex items-center justify-between pointer-events-auto z-30">
+        <div className="p-4 sm:p-5 pr-36 flex items-center justify-between pointer-events-auto z-30 flex-shrink-0">
           {/* Left: Close Button + Server Pill (Next to Movie Name) + Movie Title */}
           <div className="flex items-center gap-3">
             <button
@@ -956,7 +986,7 @@ export const VideoPlayer: React.FC = () => {
         </div>
 
         {/* Bottom Playback Control Bar (Unified for All Streams: Movies, Series & Direct Video) */}
-        <div className="p-4 sm:p-5 space-y-2 pointer-events-auto z-30">
+        <div className="p-4 sm:p-5 space-y-2 pointer-events-auto z-30 flex-shrink-0">
           {/* Progress Timeline Scrubber - Directly Controls & Synchronizes with Stream */}
           <div className="flex items-center gap-3">
             <span className="text-[11px] font-mono text-zinc-300 font-bold w-12 text-right">
@@ -1227,6 +1257,7 @@ export const VideoPlayer: React.FC = () => {
           />
         </div>
       )}
-    </div>
+    </div>,
+    document.body
   );
 };

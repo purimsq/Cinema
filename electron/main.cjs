@@ -1,4 +1,4 @@
-const { app, BrowserWindow, session, ipcMain, Menu } = require('electron');
+const { app, BrowserWindow, session, ipcMain, Menu, screen } = require('electron');
 const path = require('path');
 
 let mainWindow = null;
@@ -117,11 +117,17 @@ function isAdUrl(url) {
 }
 
 function createWindow() {
+  const primaryDisplay = screen.getPrimaryDisplay();
+  const { width: screenWidth, height: screenHeight } = primaryDisplay.workAreaSize;
+  const initialWidth = Math.min(1280, Math.max(960, Math.floor(screenWidth * 0.85)));
+  const initialHeight = Math.min(720, Math.max(580, Math.floor(screenHeight * 0.82)));
+
   mainWindow = new BrowserWindow({
-    width: 1366,
-    height: 820,
-    minWidth: 1024,
-    minHeight: 600,
+    width: initialWidth,
+    height: initialHeight,
+    minWidth: 960,
+    minHeight: 560,
+    center: true,
     backgroundColor: '#07070a',
     title: 'Cinema',
     icon: path.join(__dirname, '../build/icon.ico'),

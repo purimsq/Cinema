@@ -167,7 +167,7 @@ export const App: React.FC = () => {
   }
 
   return (
-    <div className="min-h-screen bg-[#07070a] text-[#f1f5f9] flex flex-col justify-between selection:bg-red-600 selection:text-white font-sans animate-page-roll-in">
+    <div className="min-h-screen bg-[#07070a] text-[#f1f5f9] flex flex-col justify-between selection:bg-red-600 selection:text-white font-sans">
       <TitleBar />
 
       {/* Floating Compact Capsule Navbar */}
@@ -178,7 +178,7 @@ export const App: React.FC = () => {
       />
 
       {/* Main Routed Content */}
-      <main className="flex-1 pb-12">
+      <main className="flex-1 pb-12 animate-page-roll-in">
         <Routes>
           <Route
             path="/"

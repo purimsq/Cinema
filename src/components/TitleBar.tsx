@@ -22,9 +22,6 @@ export const TitleBar: React.FC = () => {
     };
   }, [isElectron]);
 
-  // When video player is open in fullscreen playback, hide window controls
-  if (isPlayerOpen) return null;
-
   const handleMinimize = (e: React.MouseEvent) => {
     e.stopPropagation();
     window.electronAPI?.minimize();
@@ -51,7 +48,7 @@ export const TitleBar: React.FC = () => {
       {/* Invisible Top Drag Strip across the top window edge */}
       <div
         onDoubleClick={handleDoubleClick}
-        className="fixed top-0 left-0 right-36 h-7 z-[90] select-none"
+        className="fixed top-0 left-0 right-36 h-7 z-[10000] select-none"
         style={{
           WebkitAppRegion: 'drag',
           appRegion: 'drag',
@@ -60,7 +57,7 @@ export const TitleBar: React.FC = () => {
 
       {/* Floating Window Action Controls (Minimize, Maximize, Close - No line, No bar, Transparent) */}
       <div
-        className="fixed top-0 right-0 z-[100] h-8 flex items-center select-none bg-transparent"
+        className="fixed top-0 right-0 z-[10001] h-8 flex items-center select-none bg-transparent"
         style={{
           WebkitAppRegion: 'no-drag',
           appRegion: 'no-drag',
