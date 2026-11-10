@@ -99,6 +99,17 @@ export const VideoPlayer: React.FC = () => {
     }
   }, [activeItem, activeEpisode, isPlayerOpen, playerStartTime]);
 
+  // Fetch exact runtime from TMDB if not already present on activeItem (e.g. from trending or search lists)
+  useEffect(() => {
+    if (activeItem && !activeItem.runtime && !activeEpisode?.runtime && isPlayerOpen) {
+      tmdb.getTitleDetails(activeItem.mediaType || 'movie', activeItem.id).then((details) => {
+        if (details?.runtime && details.runtime > 0) {
+          setDuration(details.runtime * 60);
+        }
+      });
+    }
+  }, [activeItem?.id, activeEpisode?.runtime, isPlayerOpen]);
+
   // Fetch season episodes if TV show so user can switch episodes inside the player
   useEffect(() => {
     if (activeItem && activeItem.mediaType !== 'movie' && isPlayerOpen) {
@@ -520,11 +531,16 @@ export const VideoPlayer: React.FC = () => {
   if (!isPlayerOpen || !activeItem) return null;
 
   const toggleMute = () => {
+    const nextMuted = !isMuted;
     const video = videoRef.current;
     if (video) {
-      video.muted = !isMuted;
+      video.muted = nextMuted;
     }
-    setIsMuted(!isMuted);
+    if (isEmbedMode && iframeRef.current?.contentWindow) {
+      iframeRef.current.contentWindow.postMessage({ context: 'vidlink', action: nextMuted ? 'mute' : 'unmute' }, '*');
+      iframeRef.current.contentWindow.postMessage({ event: 'command', func: nextMuted ? 'mute' : 'unMute' }, '*');
+    }
+    setIsMuted(nextMuted);
   };
 
   const handleVolumeChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -533,6 +549,10 @@ export const VideoPlayer: React.FC = () => {
     if (videoRef.current) {
       videoRef.current.volume = val;
       videoRef.current.muted = val === 0;
+    }
+    if (isEmbedMode && iframeRef.current?.contentWindow) {
+      iframeRef.current.contentWindow.postMessage({ context: 'vidlink', action: 'volume', volume: val }, '*');
+      iframeRef.current.contentWindow.postMessage({ event: 'command', func: 'setVolume', args: [val * 100] }, '*');
     }
     setIsMuted(val === 0);
   };
@@ -935,9 +955,8 @@ export const VideoPlayer: React.FC = () => {
           </div>
         </div>
 
-        {/* Bottom Playback Control Bar (Only for Direct Native Streams, Embeds have their own) */}
-        {!isEmbedMode && (
-          <div className="p-4 sm:p-5 space-y-2 pointer-events-auto z-30">
+        {/* Bottom Playback Control Bar (Unified for All Streams: Movies, Series & Direct Video) */}
+        <div className="p-4 sm:p-5 space-y-2 pointer-events-auto z-30">
           {/* Progress Timeline Scrubber - Directly Controls & Synchronizes with Stream */}
           <div className="flex items-center gap-3">
             <span className="text-[11px] font-mono text-zinc-300 font-bold w-12 text-right">
@@ -962,6 +981,7 @@ export const VideoPlayer: React.FC = () => {
                   const val = parseFloat((e.target as HTMLInputElement).value);
                   seekTo(val);
                 }}
+                onKeyUp={() => seekTo(currentTime)}
                 className="w-full h-1.5 group-hover:h-2.5 bg-zinc-700/80 rounded-lg appearance-none cursor-pointer accent-red-600 transition-all"
               />
 
@@ -1089,6 +1109,10 @@ export const VideoPlayer: React.FC = () => {
                             onClick={() => {
                               setPlaybackSpeed(speed);
                               if (videoRef.current) videoRef.current.playbackRate = speed;
+                              if (isEmbedMode && iframeRef.current?.contentWindow) {
+                                iframeRef.current.contentWindow.postMessage({ context: 'vidlink', action: 'setPlaybackRate', rate: speed }, '*');
+                                iframeRef.current.contentWindow.postMessage({ event: 'command', func: 'setPlaybackRate', args: [speed] }, '*');
+                              }
                               setShowSettingsMenu(false);
                             }}
                             className={`w-full text-left px-2.5 py-1.5 rounded-lg text-xs transition flex items-center justify-between cursor-pointer ${
@@ -1178,8 +1202,31 @@ export const VideoPlayer: React.FC = () => {
             </div>
           </div>
         </div>
-        )}
       </div>
+
+      {/* Invisible Hover Trigger Bars at the Top & Bottom: Wake up controls on hover near edges even with embed iframe */}
+      <div
+        onMouseMove={resetControlsTimeout}
+        onMouseEnter={resetControlsTimeout}
+        className="absolute top-0 inset-x-0 h-16 z-20 pointer-events-auto"
+      />
+      <div
+        onMouseMove={resetControlsTimeout}
+        onMouseEnter={resetControlsTimeout}
+        className="absolute bottom-0 inset-x-0 h-24 z-20 pointer-events-auto"
+      />
+
+      {/* Ambient Slim Progress Line at bottom edge when HUD controls are hidden while watching */}
+      {!showControls && (
+        <div className="absolute bottom-0 inset-x-0 h-1 bg-black/60 z-20 pointer-events-none">
+          <div
+            className="h-full bg-red-600 shadow-[0_0_8px_rgba(229,9,20,0.9)] transition-all duration-300"
+            style={{
+              width: `${Math.min(100, Math.max(0, (currentTime / (duration || 7200)) * 100))}%`,
+            }}
+          />
+        </div>
+      )}
     </div>
   );
 };

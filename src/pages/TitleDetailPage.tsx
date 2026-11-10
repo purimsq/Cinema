@@ -271,6 +271,29 @@ export const TitleDetailPage: React.FC = () => {
               </span>
             )}
           </div>
+
+          {/* Movie Watched Progress Indicator */}
+          {media.mediaType === 'movie' && hasProgress && (
+            <div className="w-full max-w-sm pt-2 space-y-1.5 animate-fade-in">
+              <div className="flex items-center justify-between text-xs text-zinc-400 font-mono">
+                <span className="flex items-center gap-1.5 text-zinc-300">
+                  <Clock className="w-3.5 h-3.5 text-red-500" />
+                  Resume Watch Progress
+                </span>
+                <span className="text-red-400 font-bold">
+                  {Math.round((savedProgress.currentTime / savedProgress.duration) * 100)}%
+                </span>
+              </div>
+              <div className="h-2 w-full bg-zinc-800/90 rounded-full overflow-hidden border border-white/10 shadow-inner">
+                <div
+                  className="h-full bg-gradient-to-r from-red-600 to-red-500 rounded-full shadow-[0_0_10px_rgba(229,9,20,0.8)] transition-all duration-300"
+                  style={{
+                    width: `${Math.min(100, Math.round((savedProgress.currentTime / savedProgress.duration) * 100))}%`,
+                  }}
+                />
+              </div>
+            </div>
+          )}
         </div>
       </div>
 
