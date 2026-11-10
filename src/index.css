@@ -1,0 +1,199 @@
+@import "tailwindcss";
+
+@layer base {
+  body {
+    font-family: 'Plus Jakarta Sans', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    color: #f1f5f9;
+    background-color: #07070a;
+  }
+}
+
+/* Netflix Cinema Theme Colors: Deep Pitch Black (#07070a / #0a0a0f), Iconic Crimson Red (#e50914 / #dc2626), Warm Gold (#f59e0b) */
+
+/* Frosted glass on pitch black */
+.frosted-glass {
+  background: rgba(14, 14, 20, 0.75);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow: 0 10px 30px -5px rgba(0, 0, 0, 0.8);
+}
+
+.frosted-glass-pill {
+  background: rgba(12, 12, 18, 0.85);
+  backdrop-filter: blur(24px);
+  -webkit-backdrop-filter: blur(24px);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: 0 12px 35px -8px rgba(0, 0, 0, 0.8);
+}
+
+.frosted-card {
+  background: rgba(15, 15, 22, 0.7);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+/* Netflix Crimson Action Button */
+.btn-cinema-red {
+  background: linear-gradient(135deg, #e50914 0%, #dc2626 60%, #b91c1c 100%);
+  box-shadow: 0 8px 25px -4px rgba(229, 9, 20, 0.5);
+}
+
+.btn-cinema-red:hover {
+  background: linear-gradient(135deg, #f43f5e 0%, #e50914 60%, #dc2626 100%);
+  box-shadow: 0 12px 30px -4px rgba(229, 9, 20, 0.75);
+}
+
+/* 3D Giant Stylized Rank Numbers with Crimson & Chrome Glow */
+.rank-number {
+  font-family: 'Space Grotesk', 'Plus Jakarta Sans', system-ui, sans-serif;
+  font-weight: 900;
+  line-height: 0.85;
+  background: linear-gradient(180deg, #ffffff 0%, #ffe4e6 30%, #f43f5e 70%, #be123c 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  filter: drop-shadow(0 4px 12px rgba(0, 0, 0, 0.95)) drop-shadow(0 0 20px rgba(229, 9, 20, 0.4));
+  -webkit-text-stroke: 1.5px rgba(255, 255, 255, 0.4);
+}
+
+/* Golden Title Gradient */
+.title-amber-glow {
+  background: linear-gradient(135deg, #fef08a 0%, #facc15 30%, #f59e0b 60%, #ea580c 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  filter: drop-shadow(0 0 25px rgba(245, 158, 11, 0.35));
+}
+
+/* Custom scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: #07070a;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.15);
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(229, 9, 20, 0.7);
+}
+
+/* Telegram-Grade Smooth Fluid Animations */
+@keyframes telegramIn {
+  0% {
+    opacity: 0;
+    transform: translateX(20px) scale(0.98);
+  }
+  100% {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+  }
+}
+
+@keyframes telegramInLeft {
+  0% {
+    opacity: 0;
+    transform: translateX(-20px) scale(0.98);
+  }
+  100% {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+  }
+}
+
+@keyframes telegramShake {
+  0%, 100% { transform: translateX(0); }
+  20%, 60% { transform: translateX(-6px); }
+  40%, 80% { transform: translateX(6px); }
+}
+
+@keyframes subtleFloat {
+  0%, 100% { transform: translateY(0px); }
+  50% { transform: translateY(-4px); }
+}
+
+.animate-telegram-in {
+  animation: telegramIn 0.36s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-telegram-in-left {
+  animation: telegramInLeft 0.36s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-telegram-shake {
+  animation: telegramShake 0.4s cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
+}
+
+.animate-subtle-float {
+  animation: subtleFloat 4s ease-in-out infinite;
+}
+
+/* Cinematic Display Typography & Enhanced High-Contrast Shadows */
+.font-syne {
+  font-family: 'Syne', 'Space Grotesk', system-ui, sans-serif;
+}
+
+.text-shadow-cinematic {
+  text-shadow: 0 3px 14px rgba(0, 0, 0, 0.95), 0 1px 4px rgba(0, 0, 0, 1);
+}
+
+.text-shadow-crimson {
+  text-shadow: 0 0 45px rgba(229, 9, 20, 0.85), 0 4px 18px rgba(0, 0, 0, 0.95);
+}
+
+/* SVG Tick & Circle Drawing Animations */
+@keyframes drawCircle {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes drawCheck {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.animate-draw-circle {
+  animation: drawCircle 0.6s cubic-bezier(0.65, 0, 0.45, 1) forwards;
+}
+
+.animate-draw-check {
+  animation: drawCheck 0.45s 0.25s cubic-bezier(0.65, 0, 0.45, 1) forwards;
+}
+
+/* Page Transition: Smooth Cinematic Roll In */
+@keyframes pageRollIn {
+  0% {
+    opacity: 0;
+    transform: translateY(16px);
+    filter: blur(6px);
+  }
+  100% {
+    opacity: 1;
+    transform: none;
+    filter: none;
+  }
+}
+
+.animate-page-roll-in {
+  animation: pageRollIn 0.65s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes fadeInSmooth {
+  0% {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-fade-in {
+  animation: fadeInSmooth 0.35s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}

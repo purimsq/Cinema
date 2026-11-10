@@ -1,0 +1,23 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    
+    // User profile, Watchlist, and Continue Watching history
+    match /users/{userId} {
+      // Each authenticated user has full access to their own document
+      allow read, write: if request.auth != null && request.auth.uid == userId;
+      
+      // Allow any subcollections under the user's document
+      match /{allChildren=**} {
+        allow read, write: if request.auth != null && request.auth.uid == userId;
+      }
+    }
+
+    // Default deny all other paths
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
+

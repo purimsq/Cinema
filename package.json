@@ -1,0 +1,64 @@
+{
+  "name": "cinema",
+  "private": true,
+  "version": "1.0.0",
+  "main": "electron/main.cjs",
+  "type": "module",
+  "scripts": {
+    "dev": "concurrently -k \"npm:dev:vite\" \"npm:dev:electron\"",
+    "dev:vite": "vite",
+    "dev:electron": "wait-on tcp:5174 && node electron/launch.cjs --dev",
+    "build": "tsc && vite build",
+    "preview": "vite preview",
+    "electron": "node electron/launch.cjs",
+    "electron:dev": "concurrently -k \"npm:dev:vite\" \"npm:dev:electron\"",
+    "electron:pack": "vite build && node electron/launch.cjs"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.3.5",
+    "@types/nodemailer": "^8.0.2",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.0",
+    "concurrently": "^10.0.7",
+    "electron": "^45.2.3",
+    "tailwindcss": "^4.3.5",
+    "typescript": "~7.0.2",
+    "vite": "^8.3.6",
+    "wait-on": "^9.5.1"
+  },
+  "dependencies": {
+    "clsx": "^2.1.1",
+    "firebase": "^13.2.0",
+    "hls.js": "^1.7.4",
+    "lucide-react": "^1.70.0",
+    "nodemailer": "^10.4.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-router-dom": "^7.18.5",
+    "tailwind-merge": "^3.7.0",
+    "zustand": "^5.1.0"
+  },
+  "build": {
+    "appId": "com.cinema.streaming",
+    "productName": "Cinema",
+    "directories": {
+      "output": "dist-electron"
+    },
+    "win": {
+      "target": [
+        "nsis"
+      ],
+      "icon": "public/favicon.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "deleteAppDataOnUninstall": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Cinema",
+      "include": "electron/installer.nsh"
+    }
+  }
+}
