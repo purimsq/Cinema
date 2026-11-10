@@ -9,6 +9,7 @@ import { CinemaUser } from '../store/useAuthStore';
 import { cloudSync } from './cloudSync';
 import { useCinemaStore } from '../store/useCinemaStore';
 import { DEFAULT_AVATAR_URL, getRandomAvatar } from '../utils/avatars';
+import { otpService } from './otpService';
 
 export interface StoredAccount {
   uid: string;
@@ -155,6 +156,11 @@ export const accountService = {
     // Initialize cloud sync in background so network latency never blocks instant entry
     cloudSync.syncOnLogin(uid, cinemaUser).catch((e) => {
       console.warn('[AccountService] Background sync notice:', e);
+    });
+
+    // Dispatch Onboarding / Welcome Email upon successful account registration
+    otpService.sendWelcomeEmail(cleanEmail, cleanName).catch((e) => {
+      console.warn('[AccountService] Background welcome email notice:', e);
     });
 
     return cinemaUser;

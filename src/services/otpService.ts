@@ -8,6 +8,7 @@ export interface PendingOtpRecord {
 
 const STORAGE_KEY = 'cinema_pending_otp_v1';
 const VERCEL_EMAIL_API_BASE = 'https://cinema-three-alpha.vercel.app';
+const sentWelcomeEmails = new Set<string>();
 
 export const otpService = {
   /**
@@ -174,6 +175,14 @@ export const otpService = {
   ): Promise<{ success: boolean; error?: string }> {
     const cleanEmail = email.trim().toLowerCase();
     const cleanName = name?.trim();
+
+    if (!cleanEmail) return { success: false, error: 'Email is required' };
+
+    // Prevent duplicate welcome emails within the same session
+    if (sentWelcomeEmails.has(cleanEmail)) {
+      return { success: true };
+    }
+    sentWelcomeEmails.add(cleanEmail);
 
     // 1. Direct native mailer if running in Electron
     if (typeof window !== 'undefined' && window.electronAPI?.sendWelcomeEmail) {

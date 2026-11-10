@@ -25,6 +25,7 @@ import {
 } from '../services/firebase';
 import logoImg from '../assets/logo.png';
 import { otpService } from '../services/otpService';
+import { accountService } from '../services/accountService';
 import { cloudSync } from '../services/cloudSync';
 import { useCinemaStore } from '../store/useCinemaStore';
 
@@ -251,36 +252,14 @@ export const AuthModal: React.FC = () => {
         return;
       }
 
-      // 2. Register user in Firebase Authentication
-      const userCredential = await createUserWithEmailAndPassword(
-        auth,
+      // 2. Register account via AccountService (resilient to Firebase & local storage)
+      const cinemaUser = await accountService.registerUser(
         pendingEmail,
-        pendingPassword
+        pendingPassword,
+        pendingName
       );
 
-      const fbUser = userCredential.user;
-
-      // 3. Set display name
-      if (pendingName) {
-        await updateProfile(fbUser, {
-          displayName: pendingName,
-        });
-      }
-
-      const cinemaUser = {
-        uid: fbUser.uid,
-        email: fbUser.email,
-        displayName: pendingName || fbUser.email?.split('@')[0] || 'Cinema Member',
-        photoURL:
-          'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=120&q=80',
-        lastLoginAt: new Date().toISOString(),
-      };
-
       setUser(cinemaUser);
-      setSyncStatus('syncing');
-
-      // 4. Initial cloud sync with current local watchlist & history
-      await cloudSync.syncOnLogin(fbUser.uid, cinemaUser);
       setSyncStatus('synced');
 
       clearPendingSignup();

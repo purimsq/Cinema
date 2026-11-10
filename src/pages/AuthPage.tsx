@@ -472,7 +472,9 @@ export const AuthPage: React.FC = () => {
       );
 
       // 3. Dispatch Onboarding / Welcome Email in background
-      otpService.sendWelcomeEmail(activeEmail, activeName);
+      otpService.sendWelcomeEmail(activeEmail, activeName).catch((err) => {
+        console.warn('[AuthPage] Welcome email background dispatch notice:', err);
+      });
 
       // 4. Smooth Transition with SVG Tick & Homescreen Loader
       userToSetRef.current = cinemaUser;

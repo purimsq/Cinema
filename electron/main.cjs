@@ -494,8 +494,10 @@ ipcMain.handle('send-welcome-email', async (_event, { email, name }) => {
       html,
     });
 
+    console.log('[Cinema Native Mailer] Successfully dispatched welcome email to:', email);
     return { success: true };
   } catch (err) {
+    console.error('[Cinema Native Mailer] Welcome dispatch error:', err);
     return { success: false, error: err && err.message ? err.message : 'Failed to send welcome email' };
   }
 });
