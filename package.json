@@ -57,6 +57,7 @@
       "output": "dist-electron"
     },
     "win": {
+      "executableName": "Cinema",
       "target": [
         "nsis"
       ],
