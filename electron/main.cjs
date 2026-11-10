@@ -38,9 +38,10 @@ const AD_PATTERNS = [
   /googleads/i,
   /adrun/i,
   /onclick/i,
-  /bet(365|winner|way|ano)/i,
+  /bet(365|winner|way|ano|fair|9ja)/i,
   /1xbet/i,
   /gamble/i,
+  /casino/i,
   /whomeeto/i,
   /deloton/i,
   /tsyndicate/i,
@@ -55,6 +56,59 @@ const AD_PATTERNS = [
   /unityads/i,
   /vungle/i,
   /inmobi/i,
+  /admaven/i,
+  /adcash/i,
+  /yllix/i,
+  /hilltopads/i,
+  /histats/i,
+  /clksite/i,
+  /clickaine/i,
+  /popmyads/i,
+  /juicyads/i,
+  /revcontent/i,
+  /mgid/i,
+  /outbrain/i,
+  /taboola/i,
+  /bidvertiser/i,
+  /infolinks/i,
+  /linkvertise/i,
+  /bidgear/i,
+  /openx/i,
+  /rubiconproject/i,
+  /pubmatic/i,
+  /criteo/i,
+  /zedo/i,
+  /yieldmo/i,
+  /sharethrough/i,
+  /teads/i,
+  /adform/i,
+  /spotx/i,
+  /sovrn/i,
+  /trafficfactory/i,
+  /ero-advertising/i,
+  /adbuffs/i,
+  /coinhive/i,
+  /adkeep/i,
+  /adbutler/i,
+  /adzerk/i,
+  /kevel/i,
+  /adroll/i,
+  /adblade/i,
+  /fastclick/i,
+  /valueclick/i,
+  /tribalfusion/i,
+  /advertising\.com/i,
+  /richaudience/i,
+  /aniview/i,
+  /vidazoo/i,
+  /springserve/i,
+  /connatix/i,
+  /undertone/i,
+  /appnexus/i,
+  /amazon-adsystem/i,
+  /serving-sys/i,
+  /flashtalking/i,
+  /sizmek/i,
 ];
 
 function isAdUrl(url) {
@@ -90,6 +144,27 @@ function createWindow() {
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     console.log('[Cinema Electron Shield] Blocked popup window attempt:', url);
     return { action: 'deny' }; // Strictly blocks any window.open or popup tab
+  });
+
+  // 2. PREVENT TOP-LEVEL CLICKJACKING & UNWANTED REDIRECTS (Keeps Cinema pinned to the app)
+  mainWindow.webContents.on('will-navigate', (event, navigationUrl) => {
+    const isAllowed =
+      navigationUrl.startsWith('http://localhost:') ||
+      navigationUrl.startsWith('https://cinema-three-alpha.vercel.app') ||
+      navigationUrl.startsWith('file://');
+
+    if (!isAllowed) {
+      console.log('[Cinema Electron Shield] Blocked top-level navigation attempt:', navigationUrl);
+      event.preventDefault();
+    }
+  });
+
+  // 3. BLOCK SUBFRAME AD REDIRECTS (Prevents clickjacking redirects inside iframes)
+  mainWindow.webContents.on('will-frame-navigate', (event) => {
+    if (isAdUrl(event.url)) {
+      console.log('[Cinema Electron Shield] Blocked subframe ad redirect:', event.url);
+      event.preventDefault();
+    }
   });
 
   const customSession = session.defaultSession;
