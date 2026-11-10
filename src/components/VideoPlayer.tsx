@@ -67,6 +67,31 @@ export const VideoPlayer: React.FC = () => {
   const [playPauseFeedback, setPlayPauseFeedback] = useState<'play' | 'pause' | null>(null);
   const [availableStreams, setAvailableStreams] = useState<StreamSource[]>([]);
   const [embedTimeOffset, setEmbedTimeOffset] = useState<number | null>(null);
+  const [isWindowMaximized, setIsWindowMaximized] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (!window.electronAPI?.onMaximizedChange) return;
+
+    window.electronAPI.isMaximized?.().then((max) => {
+      setIsWindowMaximized(Boolean(max));
+    });
+
+    const unsubscribe = window.electronAPI.onMaximizedChange((max) => {
+      setIsWindowMaximized(max);
+    });
+
+    return () => {
+      if (unsubscribe) unsubscribe();
+    };
+  }, []);
+
+  const isEffectivelyMaximized =
+    isWindowMaximized ||
+    isFullscreen ||
+    (typeof window !== 'undefined' &&
+      (window.innerWidth >= window.screen.availWidth - 20 ||
+        window.innerHeight >= window.screen.availHeight - 20 ||
+        Boolean(document.fullscreenElement)));
 
   // HLS.js streaming & Quality state
   const hlsRef = useRef<Hls | null>(null);
@@ -868,10 +893,18 @@ export const VideoPlayer: React.FC = () => {
           showControls || showSourceMenu || showEpisodeDrawer || showSettingsMenu
             ? 'opacity-100'
             : 'opacity-0'
-        } bg-gradient-to-b from-black/90 via-transparent to-black/90`}
+        } ${
+          !isEmbedMode
+            ? 'bg-gradient-to-b from-black/90 via-transparent to-black/90'
+            : 'bg-gradient-to-b from-black/90 via-transparent to-transparent'
+        }`}
       >
         {/* Top Compact Header Bar */}
-        <div className="p-4 sm:p-5 pr-36 flex items-center justify-between pointer-events-auto z-30 flex-shrink-0">
+        <div
+          className={`p-4 sm:p-5 ${
+            !isEffectivelyMaximized ? 'pr-36' : ''
+          } flex items-center justify-between pointer-events-auto z-30 flex-shrink-0`}
+        >
           {/* Left: Close Button + Server Pill (Next to Movie Name) + Movie Title */}
           <div className="flex items-center gap-3">
             <button
@@ -985,8 +1018,9 @@ export const VideoPlayer: React.FC = () => {
           </div>
         </div>
 
-        {/* Bottom Playback Control Bar (Unified for All Streams: Movies, Series & Direct Video) */}
-        <div className="p-4 sm:p-5 space-y-2 pointer-events-auto z-30 flex-shrink-0">
+        {/* Bottom Playback Control Bar (Only for Direct Native Video Streams, Embeds have their own player) */}
+        {!isEmbedMode && (
+          <div className="p-4 sm:p-5 space-y-2 pointer-events-auto z-30 flex-shrink-0">
           {/* Progress Timeline Scrubber - Directly Controls & Synchronizes with Stream */}
           <div className="flex items-center gap-3">
             <span className="text-[11px] font-mono text-zinc-300 font-bold w-12 text-right">
@@ -1232,22 +1266,11 @@ export const VideoPlayer: React.FC = () => {
             </div>
           </div>
         </div>
+      )}
       </div>
 
-      {/* Invisible Hover Trigger Bars at the Top & Bottom: Wake up controls on hover near edges even with embed iframe */}
-      <div
-        onMouseMove={resetControlsTimeout}
-        onMouseEnter={resetControlsTimeout}
-        className="absolute top-0 inset-x-0 h-16 z-20 pointer-events-auto"
-      />
-      <div
-        onMouseMove={resetControlsTimeout}
-        onMouseEnter={resetControlsTimeout}
-        className="absolute bottom-0 inset-x-0 h-24 z-20 pointer-events-auto"
-      />
-
-      {/* Ambient Slim Progress Line at bottom edge when HUD controls are hidden while watching */}
-      {!showControls && (
+      {/* Native Direct Stream Progress Bar Indicator when HUD controls are hidden */}
+      {!isEmbedMode && !showControls && (
         <div className="absolute bottom-0 inset-x-0 h-1 bg-black/60 z-20 pointer-events-none">
           <div
             className="h-full bg-red-600 shadow-[0_0_8px_rgba(229,9,20,0.9)] transition-all duration-300"

@@ -22,6 +22,18 @@ export const TitleBar: React.FC = () => {
     };
   }, [isElectron]);
 
+  // Hide window controls when video player is open and the window is maximized or in fullscreen mode
+  const isEffectivelyMaximized =
+    isMaximized ||
+    (typeof window !== 'undefined' &&
+      (window.innerWidth >= window.screen.availWidth - 20 ||
+        window.innerHeight >= window.screen.availHeight - 20 ||
+        Boolean(document.fullscreenElement)));
+
+  if (isPlayerOpen && isEffectivelyMaximized) {
+    return null;
+  }
+
   const handleMinimize = (e: React.MouseEvent) => {
     e.stopPropagation();
     window.electronAPI?.minimize();
