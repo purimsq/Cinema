@@ -70,7 +70,7 @@ function createWindow() {
     minHeight: 600,
     backgroundColor: '#07070a',
     title: 'Cinema',
-    icon: path.join(__dirname, '../public/favicon.ico'),
+    icon: path.join(__dirname, '../build/icon.ico'),
     show: false,
     frame: false, // Frameless custom window like Muse
     titleBarStyle: 'hidden',

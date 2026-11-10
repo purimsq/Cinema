@@ -7,6 +7,7 @@ export interface PendingOtpRecord {
 }
 
 const STORAGE_KEY = 'cinema_pending_otp_v1';
+const VERCEL_EMAIL_API_BASE = 'https://cinema-three-alpha.vercel.app';
 
 export const otpService = {
   /**
@@ -54,8 +55,8 @@ export const otpService = {
       // Save pending OTP record in session storage for verification
       sessionStorage.setItem(STORAGE_KEY, JSON.stringify(record));
 
-      // Call the API endpoint (handled by Vite dev middleware in dev, Vercel in prod)
-      const res = await fetch('/api/send-otp', {
+      // Call the Vercel API endpoint for sending OTP email
+      const res = await fetch(`${VERCEL_EMAIL_API_BASE}/api/send-otp`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -154,7 +155,7 @@ export const otpService = {
     name?: string
   ): Promise<{ success: boolean; error?: string }> {
     try {
-      const res = await fetch('/api/send-welcome', {
+      const res = await fetch(`${VERCEL_EMAIL_API_BASE}/api/send-welcome`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
