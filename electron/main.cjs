@@ -242,7 +242,8 @@ function createWindow() {
     const indexPath = path.join(__dirname, '../dist/index.html');
     console.log('[Cinema Electron] Loading local production bundle:', indexPath);
     mainWindow.loadFile(indexPath).catch(() => {
-      mainWindow.loadURL('http://localhost:5174');
+      console.log('[Cinema Electron] Falling back to remote Vercel production domain');
+      mainWindow.loadURL('https://cinema-three-alpha.vercel.app');
     });
   }
 

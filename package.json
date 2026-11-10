@@ -12,7 +12,9 @@
     "preview": "vite preview",
     "electron": "node electron/launch.cjs",
     "electron:dev": "concurrently -k \"npm:dev:vite\" \"npm:dev:electron\"",
-    "electron:pack": "vite build && node electron/launch.cjs"
+    "electron:pack": "vite build && node electron/launch.cjs",
+    "dist": "npm run build && electron-builder",
+    "dist:win": "npm run build && electron-builder --win"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.3.5",
@@ -22,6 +24,7 @@
     "@vitejs/plugin-react": "^6.3.0",
     "concurrently": "^10.0.7",
     "electron": "^45.2.3",
+    "electron-builder": "^26.18.0",
     "png-to-ico": "^3.0.2",
     "tailwindcss": "^4.3.5",
     "typescript": "~7.0.2",
@@ -43,6 +46,13 @@
   "build": {
     "appId": "com.cinema.streaming",
     "productName": "Cinema",
+    "files": [
+      "dist/**/*",
+      "electron/**/*",
+      "public/**/*",
+      "build/**/*",
+      "package.json"
+    ],
     "directories": {
       "output": "dist-electron"
     },
