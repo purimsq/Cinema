@@ -1,4 +1,11 @@
-import { MediaItem, CastMember, Episode } from '../types/cinema';
+import { MediaItem, CastMember, Episode, DiscoverFilters } from '../types/cinema';
+import {
+  isComingSoon,
+  daysSinceDate,
+  getTodayIsoDate,
+  getTomorrowIsoDate,
+} from '../utils/mediaStatus';
+import { GENRE_MAP_BY_KEY, matchesFilters, sortMediaItems } from '../utils/genres';
 
 const TMDB_BASE_URL = 'https://api.themoviedb.org/3';
 const TMDB_IMAGE_BASE = 'https://image.tmdb.org/t/p';
@@ -25,18 +32,6 @@ export const HERO_SLIDES: MediaItem[] = [
     voteAverage: 8.0,
     genres: ['Adventure', 'Action', 'Drama'],
     tagline: '#01 - TRENDING NOW',
-    streamSources: [
-      {
-        id: 'odyssey-4k',
-        name: 'The.Odyssey.2026.2160p.HDR.DDP5.1.Atmos',
-        quality: '4K',
-        url: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4',
-        size: '14.5 GB',
-        seeds: 2400,
-        provider: 'Torbox',
-        isCached: true,
-      },
-    ],
   },
   {
     id: 693134,
@@ -50,18 +45,6 @@ export const HERO_SLIDES: MediaItem[] = [
     voteAverage: 8.4,
     genres: ['Science Fiction', 'Adventure', 'Action'],
     tagline: '#02 - CRITICS CHOICE',
-    streamSources: [
-      {
-        id: 'dune2-4k',
-        name: 'Dune.Part.Two.2024.2160p.MAX.WEB-DL.DDP5.1.Atmos',
-        quality: '4K',
-        url: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/TearsOfSteel.mp4',
-        size: '16.2 GB',
-        seeds: 4200,
-        provider: 'Torbox',
-        isCached: true,
-      },
-    ],
   },
   {
     id: 157336,
@@ -75,18 +58,6 @@ export const HERO_SLIDES: MediaItem[] = [
     voteAverage: 8.6,
     genres: ['Adventure', 'Drama', 'Science Fiction'],
     tagline: '#03 - MASTERPIECE',
-    streamSources: [
-      {
-        id: 'interstellar-4k',
-        name: 'Interstellar.2014.IMAX.2160p.UHD.Remux',
-        quality: '4K',
-        url: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ElephantsDream.mp4',
-        size: '18.9 GB',
-        seeds: 3100,
-        provider: 'Torbox',
-        isCached: true,
-      },
-    ],
   },
   {
     id: 94605,
@@ -100,18 +71,6 @@ export const HERO_SLIDES: MediaItem[] = [
     voteAverage: 8.9,
     genres: ['Animation', 'Action', 'Sci-Fi'],
     tagline: '#04 - POPULAR NOW',
-    streamSources: [
-      {
-        id: 'arcane-4k',
-        name: 'Arcane.S02.2160p.NF.WEB-DL',
-        quality: '4K',
-        url: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/Sintel.mp4',
-        size: '12.0 GB',
-        seeds: 5100,
-        provider: 'Torbox',
-        isCached: true,
-      },
-    ],
   },
   {
     id: 414906,
@@ -125,18 +84,6 @@ export const HERO_SLIDES: MediaItem[] = [
     voteAverage: 7.7,
     genres: ['Crime', 'Mystery', 'Action'],
     tagline: '#05 - DARK THRILLER',
-    streamSources: [
-      {
-        id: 'batman-4k',
-        name: 'The.Batman.2022.2160p.UHD.BluRay',
-        quality: '4K',
-        url: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4',
-        size: '19.1 GB',
-        seeds: 2800,
-        provider: 'Torbox',
-        isCached: true,
-      },
-    ],
   },
 ];
 
@@ -630,32 +577,103 @@ export class TMDBService {
     }
   }
 
-  // Live Daily Trending for Hero
+  private extractDigitalReleaseInfo(data: any): {
+    hasDigitalRelease: boolean;
+    digitalReleaseDate: string | null;
+    status?: string;
+  } {
+    const digitalDates: string[] = [];
+    const results = data?.release_dates?.results;
+    if (Array.isArray(results)) {
+      for (const country of results) {
+        for (const rd of country?.release_dates || []) {
+          // Type 4 = Digital (VOD/Streaming), Type 5 = Physical (Blu-ray/DVD)
+          if ((rd.type === 4 || rd.type === 5) && rd.release_date) {
+            digitalDates.push(rd.release_date.slice(0, 10));
+          }
+        }
+      }
+    }
+    digitalDates.sort();
+    return {
+      hasDigitalRelease: digitalDates.length > 0,
+      digitalReleaseDate: digitalDates[0] || null,
+      status: data?.status || undefined,
+    };
+  }
+
+  /**
+   * Checks TMDB release_dates for recent movies (< 65 days old) so theatrical-only films
+   * without a Digital/VOD release (e.g. Avengers: Doomsday) are flagged accurately as Coming Soon.
+   */
+  private async enrichRecentMovies(items: MediaItem[]): Promise<MediaItem[]> {
+    if (!this.apiKey || items.length === 0) return items;
+    return Promise.all(
+      items.map(async (item) => {
+        if (item.mediaType !== 'movie') return item;
+        const elapsed = daysSinceDate(item.releaseDate);
+        if (elapsed === null || elapsed < 0 || elapsed > 65) return item;
+        if (item.hasDigitalRelease !== undefined) return item;
+
+        const detail = await this.fetchFromTMDB<any>(`/movie/${item.id}`, {
+          append_to_response: 'release_dates',
+        });
+        if (!detail) return item;
+        const info = this.extractDigitalReleaseInfo(detail);
+        return {
+          ...item,
+          status: info.status || item.status,
+          hasDigitalRelease: info.hasDigitalRelease,
+          digitalReleaseDate: info.digitalReleaseDate,
+        };
+      })
+    );
+  }
+
+  // Live Daily Trending for Hero (released & digitally streamable titles only)
   async getDailyTrending(): Promise<MediaItem[]> {
     if (this.apiKey) {
-      const data = await this.fetchFromTMDB<{ results: any[] }>('/trending/movie/day');
-      if (data && data.results) {
-        return data.results.slice(0, 5).map((item, idx) => ({
-          ...this.formatTMDBItem(item),
+      const [p1, p2] = await Promise.all([
+        this.fetchFromTMDB<{ results: any[] }>('/trending/movie/day', { page: '1' }),
+        this.fetchFromTMDB<{ results: any[] }>('/trending/movie/day', { page: '2' }),
+      ]);
+      const raw = [...(p1?.results || []), ...(p2?.results || [])]
+        .map((item) => this.formatTMDBItem({ ...item, media_type: 'movie' }))
+        .filter((item) => Boolean(item.backdropPath));
+      const uniqueRaw = Array.from(new Map(raw.map((m) => [m.id, m])).values()).slice(0, 18);
+      const enriched = await this.enrichRecentMovies(uniqueRaw);
+      const streamable = enriched.filter((item) => !isComingSoon(item));
+      if (streamable.length > 0) {
+        return streamable.slice(0, 6).map((item, idx) => ({
+          ...item,
           tagline: `#0${idx + 1} - TRENDING TODAY`,
         }));
       }
     }
-    return HERO_SLIDES;
+    return HERO_SLIDES.filter((item) => !isComingSoon(item));
   }
 
-  // Live Weekly Trending for Top 10 This Week
+  // Live Weekly Trending for Top 10 This Week (released & streamable titles only)
   async getWeeklyTrending(): Promise<MediaItem[]> {
     if (this.apiKey) {
-      const data = await this.fetchFromTMDB<{ results: any[] }>('/trending/all/week');
-      if (data && data.results) {
-        return data.results.slice(0, 10).map((item, idx) => ({
-          ...this.formatTMDBItem(item),
+      const [p1, p2] = await Promise.all([
+        this.fetchFromTMDB<{ results: any[] }>('/trending/all/week', { page: '1' }),
+        this.fetchFromTMDB<{ results: any[] }>('/trending/all/week', { page: '2' }),
+      ]);
+      const raw = [...(p1?.results || []), ...(p2?.results || [])]
+        .filter((item) => item.media_type === 'movie' || item.media_type === 'tv')
+        .map((item) => this.formatTMDBItem(item));
+      const uniqueRaw = Array.from(new Map(raw.map((m) => [`${m.mediaType}-${m.id}`, m])).values()).slice(0, 20);
+      const enriched = await this.enrichRecentMovies(uniqueRaw);
+      const streamable = enriched.filter((item) => !isComingSoon(item));
+      if (streamable.length > 0) {
+        return streamable.slice(0, 10).map((item, idx) => ({
+          ...item,
           rank: idx + 1,
         }));
       }
     }
-    return TOP_10_THIS_WEEK;
+    return TOP_10_THIS_WEEK.filter((item) => !isComingSoon(item));
   }
 
   async getTrending(mediaType: 'all' | 'movie' | 'tv' = 'all'): Promise<MediaItem[]> {
@@ -669,13 +687,17 @@ export class TMDBService {
       const data = await this.fetchFromTMDB<{ results: any[] }>('/discover/tv', {
         with_genres: '16',
         with_original_language: 'ja',
+        'first_air_date.lte': getTodayIsoDate(),
         sort_by: 'popularity.desc',
       });
       if (data && data.results) {
-        return data.results.slice(0, 15).map((item) => ({
-          ...this.formatTMDBItem(item),
-          mediaType: 'anime',
-        }));
+        return data.results
+          .map((item) => ({
+            ...this.formatTMDBItem(item),
+            mediaType: 'anime' as const,
+          }))
+          .filter((item) => !isComingSoon(item))
+          .slice(0, 15);
       }
     }
     return [
@@ -684,77 +706,357 @@ export class TMDBService {
     ];
   }
 
+  async getKDramas(): Promise<MediaItem[]> {
+    if (this.apiKey) {
+      const data = await this.fetchFromTMDB<{ results: any[] }>('/discover/tv', {
+        with_original_language: 'ko',
+        'first_air_date.lte': getTodayIsoDate(),
+        sort_by: 'popularity.desc',
+      });
+      if (data && data.results) {
+        return data.results
+          .map((item) => this.formatTMDBItem(item))
+          .filter((item) => !isComingSoon(item))
+          .slice(0, 15);
+      }
+    }
+    return TOP_10_THIS_WEEK.filter((i) => i.id === 93405);
+  }
+
+  // Strictly upcoming / theatrical-only titles (not yet digitally streamable)
+  async getUpcoming(mediaType: 'all' | 'movie' | 'tv' = 'all'): Promise<MediaItem[]> {
+    if (this.apiKey) {
+      const tomorrow = getTomorrowIsoDate();
+      const tasks: Promise<{ results: any[] } | null>[] = [];
+      if (mediaType === 'all' || mediaType === 'movie') {
+        tasks.push(
+          this.fetchFromTMDB<{ results: any[] }>('/movie/upcoming', { page: '1' }).then((d) =>
+            d ? { results: d.results.map((r) => ({ ...r, media_type: 'movie' })) } : null
+          )
+        );
+        tasks.push(
+          this.fetchFromTMDB<{ results: any[] }>('/discover/movie', {
+            'primary_release_date.gte': tomorrow,
+            sort_by: 'popularity.desc',
+            page: '1',
+          }).then((d) =>
+            d ? { results: d.results.map((r) => ({ ...r, media_type: 'movie' })) } : null
+          )
+        );
+      }
+      if (mediaType === 'all' || mediaType === 'tv') {
+        tasks.push(
+          this.fetchFromTMDB<{ results: any[] }>('/discover/tv', {
+            'first_air_date.gte': tomorrow,
+            sort_by: 'popularity.desc',
+            page: '1',
+          }).then((d) =>
+            d ? { results: d.results.map((r) => ({ ...r, media_type: 'tv' })) } : null
+          )
+        );
+      }
+      const responses = await Promise.all(tasks);
+      const raw = responses.flatMap((r) => r?.results || []);
+      const mapped = raw
+        .map((item) => this.formatTMDBItem(item))
+        .filter((item) => Boolean(item.posterPath));
+      const uniqueRaw = Array.from(new Map(mapped.map((m) => [`${m.mediaType}-${m.id}`, m])).values());
+      const enriched = await this.enrichRecentMovies(uniqueRaw);
+      const upcomingOnly = enriched.filter((item) => isComingSoon(item));
+      if (upcomingOnly.length > 0) {
+        return upcomingOnly.slice(0, 15);
+      }
+    }
+    return [];
+  }
+
   async getPopularMovies(): Promise<MediaItem[]> {
     if (this.apiKey) {
       const data = await this.fetchFromTMDB<{ results: any[] }>('/movie/popular');
       if (data && data.results) {
-        return data.results.slice(0, 15).map((item) => this.formatTMDBItem(item));
+        const mapped = data.results.map((item) =>
+          this.formatTMDBItem({ ...item, media_type: 'movie' })
+        );
+        const enriched = await this.enrichRecentMovies(mapped);
+        return enriched.filter((item) => !isComingSoon(item)).slice(0, 15);
       }
     }
-    return HERO_SLIDES.filter((i) => i.mediaType === 'movie');
+    return HERO_SLIDES.filter((i) => i.mediaType === 'movie' && !isComingSoon(i));
   }
 
   async getPopularSeries(): Promise<MediaItem[]> {
     if (this.apiKey) {
       const data = await this.fetchFromTMDB<{ results: any[] }>('/tv/popular');
       if (data && data.results) {
-        return data.results.slice(0, 15).map((item) => this.formatTMDBItem(item));
+        return data.results
+          .map((item) => this.formatTMDBItem({ ...item, media_type: 'tv' }))
+          .filter((item) => !isComingSoon(item))
+          .slice(0, 15);
       }
     }
-    return WIDESCREEN_SERIES;
+    return WIDESCREEN_SERIES.filter((i) => !isComingSoon(i));
   }
 
   async getTopRatedMovies(): Promise<MediaItem[]> {
     if (this.apiKey) {
       const data = await this.fetchFromTMDB<{ results: any[] }>('/movie/top_rated');
       if (data && data.results) {
-        return data.results.slice(0, 15).map((item) => this.formatTMDBItem(item));
+        return data.results
+          .map((item) => this.formatTMDBItem({ ...item, media_type: 'movie' }))
+          .filter((item) => !isComingSoon(item))
+          .slice(0, 15);
       }
     }
-    return HERO_SLIDES;
+    return HERO_SLIDES.filter((i) => !isComingSoon(i));
   }
 
   async getTopRatedSeries(): Promise<MediaItem[]> {
     if (this.apiKey) {
       const data = await this.fetchFromTMDB<{ results: any[] }>('/tv/top_rated');
       if (data && data.results) {
-        return data.results.slice(0, 15).map((item) => this.formatTMDBItem(item));
+        return data.results
+          .map((item) => this.formatTMDBItem({ ...item, media_type: 'tv' }))
+          .filter((item) => !isComingSoon(item))
+          .slice(0, 15);
       }
     }
-    return WIDESCREEN_SERIES;
+    return WIDESCREEN_SERIES.filter((i) => !isComingSoon(i));
   }
 
-  // Live Network Filtered Shows
+  // Real TMDB multi-filter Discover API (multi-genre, Movies/Series/Animation/Anime/K-Drama, Year, Rating, Release Status, Sort)
+  async discover(
+    filters: DiscoverFilters,
+    page: number = 1
+  ): Promise<{ results: MediaItem[]; hasMore: boolean }> {
+    const today = getTodayIsoDate();
+    const tomorrow = getTomorrowIsoDate();
+
+    if (!this.apiKey) {
+      const allNet = Object.values(NETWORK_SHOWS).flat();
+      const pool = Array.from(
+        new Map([...HERO_SLIDES, ...TOP_10_THIS_WEEK, ...WIDESCREEN_SERIES, ...allNet].map((m) => [m.id, m])).values()
+      );
+      const filtered = sortMediaItems(pool.filter((item) => matchesFilters(item, filters)), filters.sortBy);
+      return { results: filtered, hasMore: false };
+    }
+
+    const queryMovie =
+      filters.contentType === 'all' ||
+      filters.contentType === 'movie' ||
+      filters.contentType === 'animation';
+
+    const queryTv =
+      filters.contentType === 'all' ||
+      filters.contentType === 'tv' ||
+      filters.contentType === 'animation' ||
+      filters.contentType === 'anime' ||
+      filters.contentType === 'kdrama';
+
+    const movieGenreIds: number[] = [];
+    const tvGenreIds: number[] = [];
+    let tvGenresCompatible = true;
+
+    if (filters.contentType === 'animation' || filters.contentType === 'anime') {
+      movieGenreIds.push(16);
+      tvGenreIds.push(16);
+    }
+
+    for (const key of filters.genres) {
+      const def = GENRE_MAP_BY_KEY[key];
+      if (!def) continue;
+      if (def.movieId !== null && !movieGenreIds.includes(def.movieId)) {
+        movieGenreIds.push(def.movieId);
+      }
+      if (def.tvId !== null) {
+        if (!tvGenreIds.includes(def.tvId)) tvGenreIds.push(def.tvId);
+      } else {
+        tvGenresCompatible = false;
+      }
+    }
+
+    const getYearRange = (year: string): { gte?: string; lte?: string } => {
+      if (!year) return {};
+      if (year === '2020s') return { gte: '2020-01-01', lte: '2029-12-31' };
+      if (year === '2010s') return { gte: '2010-01-01', lte: '2019-12-31' };
+      if (year === 'classic') return { lte: '2009-12-31' };
+      if (/^\d{4}$/.test(year)) return { gte: `${year}-01-01`, lte: `${year}-12-31` };
+      return {};
+    };
+
+    const yearRange = getYearRange(filters.year);
+
+    const buildParams = (kind: 'movie' | 'tv'): Record<string, string> => {
+      const dateField = kind === 'movie' ? 'primary_release_date' : 'first_air_date';
+      const sortKey =
+        filters.sortBy === 'newest'
+          ? `${dateField}.desc`
+          : filters.sortBy === 'vote_average.desc'
+          ? 'vote_average.desc'
+          : 'popularity.desc';
+
+      const params: Record<string, string> = {
+        page: String(page),
+        sort_by: sortKey,
+        include_adult: 'false',
+      };
+
+      const gIds = kind === 'movie' ? movieGenreIds : tvGenreIds;
+      if (gIds.length > 0) {
+        params.with_genres = gIds.join(',');
+      }
+
+      if (kind === 'tv') {
+        if (filters.contentType === 'anime') {
+          params.with_original_language = 'ja';
+        } else if (filters.contentType === 'kdrama') {
+          params.with_original_language = 'ko';
+        }
+      }
+
+      // Merge status & year bounds cleanly
+      let gte = yearRange.gte;
+      let lte = yearRange.lte;
+
+      if (filters.status === 'released') {
+        lte = !lte || lte > today ? today : lte;
+      } else if (filters.status === 'upcoming') {
+        gte = !gte || gte < tomorrow ? tomorrow : gte;
+      }
+
+      if (gte) params[`${dateField}.gte`] = gte;
+      if (lte) params[`${dateField}.lte`] = lte;
+
+      if (filters.minRating > 0) {
+        params['vote_average.gte'] = String(filters.minRating);
+      }
+
+      if (filters.sortBy === 'vote_average.desc' && filters.status !== 'upcoming') {
+        params['vote_count.gte'] = kind === 'movie' ? '150' : '80';
+      }
+
+      return params;
+    };
+
+    const tasks: Promise<{ kind: 'movie' | 'tv'; results: MediaItem[]; totalPages: number }>[] = [];
+
+    if (queryMovie) {
+      tasks.push(
+        this.fetchFromTMDB<{ results: any[]; total_pages: number }>(
+          '/discover/movie',
+          buildParams('movie')
+        ).then((data) => ({
+          kind: 'movie',
+          results: (data?.results || []).map((r) => this.formatTMDBItem({ ...r, media_type: 'movie' })),
+          totalPages: data?.total_pages || 0,
+        }))
+      );
+    }
+
+    if (queryTv && tvGenresCompatible) {
+      tasks.push(
+        this.fetchFromTMDB<{ results: any[]; total_pages: number }>(
+          '/discover/tv',
+          buildParams('tv')
+        ).then((data) => ({
+          kind: 'tv',
+          results: (data?.results || []).map((r) => {
+            const formatted = this.formatTMDBItem({ ...r, media_type: 'tv' });
+            if (filters.contentType === 'anime') formatted.mediaType = 'anime';
+            return formatted;
+          }),
+          totalPages: data?.total_pages || 0,
+        }))
+      );
+    }
+
+    const batches = await Promise.all(tasks);
+    const mergedRaw = batches.flatMap((b) => b.results);
+    const unique = Array.from(new Map(mergedRaw.map((m) => [`${m.mediaType}-${m.id}`, m])).values())
+      .filter((item) => Boolean(item.posterPath));
+
+    const enriched =
+      filters.status !== 'all' ? await this.enrichRecentMovies(unique) : unique;
+
+    // Final safety pass for status
+    const cleaned = enriched.filter((item) => {
+      if (filters.status === 'released' && isComingSoon(item)) return false;
+      if (filters.status === 'upcoming' && !isComingSoon(item)) return false;
+      return true;
+    });
+
+    const sorted = sortMediaItems(cleaned, filters.sortBy);
+    const hasMore = batches.some((b) => page < Math.min(b.totalPages, 20));
+    return { results: sorted, hasMore };
+  }
+
+  /**
+   * Low-level cached TMDB discover helper used by the recommendation engine.
+   * Returns normalized MediaItems with recent movies checked for digital availability.
+   */
+  async fetchDiscoverCandidates(
+    kind: 'movie' | 'tv',
+    params: Record<string, string>
+  ): Promise<MediaItem[]> {
+    if (!this.apiKey) {
+      const allNet = Object.values(NETWORK_SHOWS).flat();
+      return Array.from(
+        new Map([...HERO_SLIDES, ...TOP_10_THIS_WEEK, ...WIDESCREEN_SERIES, ...allNet].map((m) => [m.id, m])).values()
+      ).filter((m) => (kind === 'movie' ? m.mediaType === 'movie' : m.mediaType !== 'movie'));
+    }
+
+    const endpoint = kind === 'movie' ? '/discover/movie' : '/discover/tv';
+    const data = await this.fetchFromTMDB<{ results: any[] }>(endpoint, {
+      include_adult: 'false',
+      ...params,
+    });
+    const mapped = (data?.results || [])
+      .map((item) => this.formatTMDBItem({ ...item, media_type: kind }))
+      .filter((item) => Boolean(item.posterPath));
+    return kind === 'movie' ? this.enrichRecentMovies(mapped) : mapped;
+  }
+
+  // Live Network Filtered Shows (released titles only)
   async getShowsByNetwork(networkName: string): Promise<MediaItem[]> {
     const networkId = NETWORK_ID_MAP[networkName];
     if (this.apiKey) {
+      const today = getTodayIsoDate();
       if (networkName === 'Crunchyroll') {
         const data = await this.fetchFromTMDB<{ results: any[] }>('/discover/tv', {
           with_genres: '16',
           with_original_language: 'ja',
+          'first_air_date.lte': today,
           sort_by: 'popularity.desc',
         });
         if (data && data.results && data.results.length > 0) {
-          return data.results.slice(0, 15).map((item) => ({
-            ...this.formatTMDBItem(item),
-            mediaType: 'anime',
-            network: 'Crunchyroll',
-          }));
+          return data.results
+            .map((item) => ({
+              ...this.formatTMDBItem({ ...item, media_type: 'tv' }),
+              mediaType: 'anime' as const,
+              network: 'Crunchyroll',
+            }))
+            .filter((item) => !isComingSoon(item))
+            .slice(0, 15);
         }
       } else if (networkId) {
         const data = await this.fetchFromTMDB<{ results: any[] }>('/discover/tv', {
           with_networks: String(networkId),
+          'first_air_date.lte': today,
           sort_by: 'popularity.desc',
         });
         if (data && data.results && data.results.length > 0) {
-          return data.results.slice(0, 15).map((item) => ({
-            ...this.formatTMDBItem(item),
-            network: networkName,
-          }));
+          return data.results
+            .map((item) => ({
+              ...this.formatTMDBItem({ ...item, media_type: 'tv' }),
+              network: networkName,
+            }))
+            .filter((item) => !isComingSoon(item))
+            .slice(0, 15);
         }
       }
     }
-    return NETWORK_SHOWS[networkName] || NETWORK_SHOWS['Netflix'] || [];
+    return (NETWORK_SHOWS[networkName] || NETWORK_SHOWS['Netflix'] || []).filter(
+      (item) => !isComingSoon(item)
+    );
   }
 
   // Fetch Full Details for the Netflix Title Page (Auto-detects movie vs tv & guarantees title is ALWAYS found)
@@ -766,7 +1068,7 @@ export class TMDBService {
       
       // 1. Try with the primary requested type
       let data = await this.fetchFromTMDB<any>(`/${primaryType}/${id}`, {
-        append_to_response: 'credits,recommendations,videos',
+        append_to_response: 'credits,recommendations,videos,release_dates',
       });
 
       let resolvedType: 'movie' | 'tv' | 'anime' = mediaType || 'movie';
@@ -775,7 +1077,7 @@ export class TMDBService {
       if (!data) {
         const alternateType = primaryType === 'movie' ? 'tv' : 'movie';
         data = await this.fetchFromTMDB<any>(`/${alternateType}/${id}`, {
-          append_to_response: 'credits,recommendations,videos',
+          append_to_response: 'credits,recommendations,videos,release_dates',
         });
         if (data) {
           resolvedType = alternateType;
@@ -783,8 +1085,24 @@ export class TMDBService {
       }
 
       if (data) {
-        const item = this.formatTMDBItem(data);
-        item.mediaType = (mediaType === 'anime' && (resolvedType === 'tv' || data.genre_ids?.includes(16))) ? 'anime' : resolvedType;
+        const item = this.formatTMDBItem({ ...data, media_type: resolvedType });
+        const rawGenreIds: number[] =
+          data.genre_ids || (Array.isArray(data.genres) ? data.genres.map((g: any) => g.id) : []);
+        item.genreIds = rawGenreIds;
+        if (Array.isArray(data.genres) && data.genres.length > 0) {
+          item.genres = data.genres.map((g: any) => g.name).filter(Boolean);
+        }
+        item.status = data.status || undefined;
+        item.originalLanguage = data.original_language || item.originalLanguage;
+        if (resolvedType === 'movie' && data.release_dates) {
+          const releaseInfo = this.extractDigitalReleaseInfo(data);
+          item.hasDigitalRelease = releaseInfo.hasDigitalRelease;
+          item.digitalReleaseDate = releaseInfo.digitalReleaseDate;
+        }
+        item.mediaType =
+          mediaType === 'anime' && (resolvedType === 'tv' || rawGenreIds.includes(16))
+            ? 'anime'
+            : resolvedType;
         item.runtime = data.runtime || (data.episode_run_time ? data.episode_run_time[0] : 45);
         item.numberOfSeasons = data.number_of_seasons || (resolvedType === 'movie' ? 1 : 1);
         item.numberOfEpisodes = data.number_of_episodes || (resolvedType === 'movie' ? 1 : 12);
@@ -892,26 +1210,44 @@ export class TMDBService {
     }));
   }
 
-  async search(query: string): Promise<MediaItem[]> {
-    if (!query.trim()) return [];
+  async searchMulti(
+    query: string,
+    page: number = 1
+  ): Promise<{ results: MediaItem[]; hasMore: boolean }> {
+    if (!query.trim()) return { results: [], hasMore: false };
 
     if (this.apiKey) {
-      const data = await this.fetchFromTMDB<{ results: any[] }>('/search/multi', { query });
+      const data = await this.fetchFromTMDB<{ results: any[]; total_pages: number }>(
+        '/search/multi',
+        { query, page: String(page), include_adult: 'false' }
+      );
       if (data && data.results) {
-        return data.results
+        const mapped = data.results
           .filter((item) => item.media_type === 'movie' || item.media_type === 'tv')
           .map((item) => this.formatTMDBItem(item));
+        return {
+          results: mapped,
+          hasMore: page < Math.min(data.total_pages || 1, 10),
+        };
       }
     }
 
     const q = query.toLowerCase();
     const all = [...HERO_SLIDES, ...TOP_10_THIS_WEEK, ...WIDESCREEN_SERIES];
-    return all.filter(
-      (m) =>
-        m.title.toLowerCase().includes(q) ||
-        m.genres.some((g) => g.toLowerCase().includes(q)) ||
-        m.overview.toLowerCase().includes(q)
-    );
+    return {
+      results: all.filter(
+        (m) =>
+          m.title.toLowerCase().includes(q) ||
+          m.genres.some((g) => g.toLowerCase().includes(q)) ||
+          m.overview.toLowerCase().includes(q)
+      ),
+      hasMore: false,
+    };
+  }
+
+  async search(query: string): Promise<MediaItem[]> {
+    const res = await this.searchMulti(query, 1);
+    return res.results;
   }
 
   // Intelligently selects the authentic studio Official Trailer (filters out promos, clips, fan videos, ticket ads)
@@ -990,7 +1326,15 @@ export class TMDBService {
   }
 
   private formatTMDBItem(item: any): MediaItem {
-    const isMovie = item.media_type === 'movie' || !!item.title;
+    const isMovie = item.media_type === 'movie' || (!item.media_type && !!item.title);
+    const genreIds: number[] = Array.isArray(item.genre_ids)
+      ? item.genre_ids
+      : Array.isArray(item.genres)
+      ? item.genres.map((g: any) => g.id).filter(Boolean)
+      : [];
+    const originalLanguage = item.original_language || '';
+    const isJapanese =
+      item.origin_country?.includes('JP') || originalLanguage.toLowerCase() === 'ja';
     return {
       id: item.id,
       tmdbId: item.id,
@@ -999,11 +1343,14 @@ export class TMDBService {
       overview: item.overview || 'No synopsis available.',
       posterPath: item.poster_path ? getImageUrl(item.poster_path, 'w500') : '',
       backdropPath: item.backdrop_path ? getImageUrl(item.backdrop_path, 'original') : '',
-      mediaType: isMovie ? 'movie' : (item.origin_country?.includes('JP') && item.genre_ids?.includes(16)) ? 'anime' : 'tv',
-      releaseDate: isMovie ? item.release_date : item.first_air_date || 'N/A',
+      mediaType: isMovie ? 'movie' : isJapanese && genreIds.includes(16) ? 'anime' : 'tv',
+      releaseDate: isMovie ? item.release_date || 'N/A' : item.first_air_date || 'N/A',
       voteAverage: Number((item.vote_average || 0).toFixed(1)),
       voteCount: item.vote_count || 0,
-      genres: item.genre_ids ? this.mapGenreIds(item.genre_ids) : ['Cinema'],
+      genres: genreIds.length > 0 ? this.mapGenreIds(genreIds) : ['Cinema'],
+      genreIds,
+      originalLanguage,
+      status: item.status || undefined,
     };
   }
 

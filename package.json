@@ -14,7 +14,10 @@
     "electron:dev": "concurrently -k \"npm:dev:vite\" \"npm:dev:electron\"",
     "electron:pack": "vite build && node electron/launch.cjs",
     "dist": "npm run build && electron-builder",
-    "dist:win": "npm run build && electron-builder --win"
+    "dist:win": "npm run build && electron-builder --win",
+    "broadcast:preview": "node scripts/broadcast-email.mjs --preview",
+    "broadcast:dry-run": "node scripts/broadcast-email.mjs --dry-run",
+    "broadcast": "node scripts/broadcast-email.mjs --send"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.3.5",
@@ -25,6 +28,7 @@
     "concurrently": "^10.0.7",
     "electron": "^45.2.3",
     "electron-builder": "^26.18.0",
+    "firebase-admin": "^14.7.0",
     "png-to-ico": "^3.0.2",
     "tailwindcss": "^4.3.5",
     "typescript": "~7.0.2",
@@ -49,7 +53,6 @@
     "files": [
       "dist/**/*",
       "electron/**/*",
-      "public/**/*",
       "build/**/*",
       "package.json"
     ],

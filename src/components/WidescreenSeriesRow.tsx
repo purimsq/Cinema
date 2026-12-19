@@ -4,6 +4,7 @@ import { MediaItem } from '../types/cinema';
 import { useCinemaStore } from '../store/useCinemaStore';
 import { WIDESCREEN_SERIES, tmdb } from '../services/tmdb';
 import { streamResolver } from '../services/streamResolver';
+import { isComingSoon } from '../utils/mediaStatus';
 
 interface WidescreenSeriesRowProps {
   onSelectMedia: (item: MediaItem) => void;
@@ -98,19 +99,21 @@ export const WidescreenSeriesRow: React.FC<WidescreenSeriesRowProps> = ({ onSele
               <div className="absolute inset-0 bg-gradient-to-t from-black/95 via-black/40 to-transparent flex flex-col justify-between p-3">
                 <div />
 
-                {/* Center Hover Play Icon */}
-                <div className="self-center opacity-0 group-hover:opacity-100 transition-opacity">
-                  <button
-                    onClick={async (e) => {
-                      e.stopPropagation();
-                      const resolved = await streamResolver.resolveStreams(item, settings, 1, 1);
-                      openPlayer(item, null, resolved[0]);
-                    }}
-                    className="p-2.5 rounded-full btn-cinema-red text-white shadow-xl hover:scale-110 transition cursor-pointer"
-                  >
-                    <Play className="w-4 h-4 fill-current ml-0.5" />
-                  </button>
-                </div>
+                {/* Center Hover Play Icon (Released only) */}
+                {!isComingSoon(item) && (
+                  <div className="self-center opacity-0 group-hover:opacity-100 transition-opacity">
+                    <button
+                      onClick={async (e) => {
+                        e.stopPropagation();
+                        const resolved = await streamResolver.resolveStreams(item, settings, 1, 1);
+                        openPlayer(item, null, resolved[0]);
+                      }}
+                      className="p-2.5 rounded-full btn-cinema-red text-white shadow-xl hover:scale-110 transition cursor-pointer"
+                    >
+                      <Play className="w-4 h-4 fill-current ml-0.5" />
+                    </button>
+                  </div>
+                )}
 
                 {/* Bottom Information */}
                 <div>

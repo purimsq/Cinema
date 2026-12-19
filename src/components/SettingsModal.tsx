@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { X, Key, HardDrive, ExternalLink, Check, Zap, Info } from 'lucide-react';
+import React, { useState, useEffect } from 'react';
+import { X, Key, ExternalLink, Check, Zap, Info, PlayCircle } from 'lucide-react';
 import { useCinemaStore } from '../store/useCinemaStore';
 import { tmdb } from '../services/tmdb';
 
@@ -9,12 +9,26 @@ interface SettingsModalProps {
 }
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose }) => {
-  const { settings, updateSettings, watchHistory, watchlist } = useCinemaStore();
+  const {
+    settings,
+    updateSettings,
+    watchHistory,
+    watchlist,
+    setWatchHistory,
+    setWatchlist,
+  } = useCinemaStore();
 
   const [tmdbKey, setTmdbKey] = useState(settings.tmdbApiKey);
-  const [provider, setProvider] = useState(settings.debridProvider);
-  const [debridKey, setDebridKey] = useState(settings.debridApiKey);
+  const [autoPlayNext, setAutoPlayNext] = useState(settings.autoPlayNext);
   const [savedSuccess, setSavedSuccess] = useState(false);
+
+  useEffect(() => {
+    if (isOpen) {
+      setTmdbKey(settings.tmdbApiKey);
+      setAutoPlayNext(settings.autoPlayNext);
+      setSavedSuccess(false);
+    }
+  }, [isOpen, settings.tmdbApiKey, settings.autoPlayNext]);
 
   if (!isOpen) return null;
 
@@ -22,8 +36,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
     e.preventDefault();
     updateSettings({
       tmdbApiKey: tmdbKey.trim(),
-      debridProvider: provider,
-      debridApiKey: debridKey.trim(),
+      autoPlayNext,
     });
     tmdb.setApiKey(tmdbKey.trim());
     setSavedSuccess(true);
@@ -32,18 +45,21 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
 
   const handleClearHistory = () => {
     if (confirm('Clear all your continue watching history?')) {
-      useCinemaStore.setState({ watchHistory: [] });
+      setWatchHistory([]);
     }
   };
 
   const handleClearWatchlist = () => {
     if (confirm('Clear all items from your watchlist?')) {
-      useCinemaStore.setState({ watchlist: [] });
+      setWatchlist([]);
     }
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/85 backdrop-blur-xl overflow-y-auto animate-fade-in font-sans">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/85 backdrop-blur-xl overflow-y-auto animate-fade-in font-sans"
+      onClick={onClose}
+    >
       <div
         className="w-full max-w-xl bg-[#0a0a0f] rounded-2xl overflow-hidden shadow-2xl border border-white/10 p-5 sm:p-6 space-y-4 my-auto text-left"
         onClick={(e) => e.stopPropagation()}
@@ -56,7 +72,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
             </div>
             <div>
               <h2 className="text-lg font-bold text-white">Streaming & API Settings</h2>
-              <p className="text-[11px] text-zinc-400">Configure your TMDB search and high-speed debrid stream token</p>
+              <p className="text-[11px] text-zinc-400">Configure your TMDB catalog key and playback behavior</p>
             </div>
           </div>
           <button
@@ -88,7 +104,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
               type="text"
               value={tmdbKey}
               onChange={(e) => setTmdbKey(e.target.value)}
-              placeholder="Paste your 32-character TMDB API Key"
+              placeholder="Paste your 32-character TMDB API Key (optional)"
               className="w-full px-3.5 py-2 rounded-xl bg-zinc-900 border border-white/10 text-white placeholder-zinc-500 text-xs focus:outline-none focus:border-red-600 font-mono"
             />
             <p className="text-[10px] text-zinc-400">
@@ -96,64 +112,40 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
             </p>
           </div>
 
-          {/* Debrid Provider Selection */}
+          {/* Playback Preferences */}
           <div className="space-y-2.5 pt-2 border-t border-white/10">
             <label className="text-[11px] font-bold uppercase tracking-wider text-zinc-300 font-mono flex items-center gap-1.5">
-              <HardDrive className="w-3 h-3 text-red-500" />
-              High-Speed Debrid Provider
+              <PlayCircle className="w-3 h-3 text-red-500" />
+              Playback & Streaming Engine
             </label>
 
-            <div className="grid grid-cols-2 gap-2.5">
-              <button
-                type="button"
-                onClick={() => setProvider('torbox')}
-                className={`p-3 rounded-xl border text-left transition cursor-pointer ${
-                  provider === 'torbox'
-                    ? 'bg-red-600/10 border-red-500 ring-1 ring-red-500/20'
-                    : 'bg-zinc-900/60 border-white/5 hover:border-white/10'
+            <button
+              type="button"
+              onClick={() => setAutoPlayNext((v) => !v)}
+              className="w-full p-3.5 rounded-xl bg-zinc-900/60 hover:bg-zinc-900 border border-white/10 flex items-center justify-between text-left transition cursor-pointer"
+            >
+              <div>
+                <div className="text-xs font-bold text-white">Auto-Play Next Episode</div>
+                <p className="text-[10px] text-zinc-400 mt-0.5">
+                  Automatically start the next episode when the current episode finishes (supported on VidLink).
+                </p>
+              </div>
+              <div
+                className={`w-10 h-5 rounded-full transition-colors flex items-center px-0.5 shrink-0 ml-3 ${
+                  autoPlayNext ? 'bg-red-600' : 'bg-zinc-700'
                 }`}
               >
-                <div className="flex items-center justify-between font-bold text-xs text-white">
-                  <span>Torbox</span>
-                  <span className="text-[9px] px-1.5 py-0.2 rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 font-bold">
-                    Multi-IP Friendly
-                  </span>
-                </div>
-                <p className="text-[10px] text-zinc-400 mt-0.5">
-                  Ideal for sharing with friends across different households.
-                </p>
-              </button>
+                <span
+                  className={`w-4 h-4 rounded-full bg-white shadow transition-transform ${
+                    autoPlayNext ? 'translate-x-5' : 'translate-x-0'
+                  }`}
+                />
+              </div>
+            </button>
 
-              <button
-                type="button"
-                onClick={() => setProvider('realdebrid')}
-                className={`p-3 rounded-xl border text-left transition cursor-pointer ${
-                  provider === 'realdebrid'
-                    ? 'bg-red-600/10 border-red-500 ring-1 ring-red-500/20'
-                    : 'bg-zinc-900/60 border-white/5 hover:border-white/10'
-                }`}
-              >
-                <div className="flex items-center justify-between font-bold text-xs text-white">
-                  <span>Real-Debrid</span>
-                </div>
-                <p className="text-[10px] text-zinc-400 mt-0.5">
-                  Massive global cache of 4K remuxes and movies.
-                </p>
-              </button>
-            </div>
-
-            {/* Provider API Key */}
-            <div className="space-y-1 pt-1">
-              <label className="text-[11px] text-zinc-400 font-medium">
-                {provider === 'torbox' ? 'Torbox API Key / Token' : 'Real-Debrid API Token'}
-              </label>
-              <input
-                type="password"
-                value={debridKey}
-                onChange={(e) => setDebridKey(e.target.value)}
-                placeholder="Enter provider API token"
-                className="w-full px-3.5 py-2 rounded-xl bg-zinc-900 border border-white/10 text-white placeholder-zinc-500 text-xs focus:outline-none focus:border-red-600 font-mono"
-              />
+            <div className="p-3 rounded-xl bg-zinc-900/40 border border-white/5 text-[11px] text-zinc-400">
+              Active Streaming Servers: <span className="text-white font-semibold">VidLink HD</span> &amp;{' '}
+              <span className="text-white font-semibold">VidSrc Pro</span>
             </div>
           </div>
 
@@ -161,7 +153,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
           <div className="p-3.5 rounded-2xl bg-zinc-900/50 border border-white/5 flex items-start gap-3 text-xs text-zinc-400">
             <Info className="w-4 h-4 text-red-500 flex-shrink-0 mt-0.5" />
             <p>
-              Your tokens are stored strictly in your browser&apos;s local storage. Streams are loaded securely via direct HTTPS CDN links.
+              Your preferences are saved locally and synced with your Watchlist &amp; Continue Watching cloud profile.
             </p>
           </div>
 

@@ -12,7 +12,6 @@ import {
   SkipForward,
   Film,
   Server,
-  Tv,
   ChevronDown,
   Settings,
   Check,
@@ -31,6 +30,7 @@ export const VideoPlayer: React.FC = () => {
     activeItem,
     activeEpisode,
     activeStream,
+    playerSeason,
     playerStartTime,
     isPlayerOpen,
     closePlayer,
@@ -49,6 +49,7 @@ export const VideoPlayer: React.FC = () => {
   const settingsMenuRef = useRef<HTMLDivElement | null>(null);
   const timeoutRef = useRef<number | null>(null);
   const seekTimeoutRef = useRef<number | null>(null);
+  const playNextRef = useRef<() => void>(() => {});
 
   const [isPlaying, setIsPlaying] = useState<boolean>(true);
   const [currentTime, setCurrentTime] = useState<number>(0);
@@ -61,12 +62,11 @@ export const VideoPlayer: React.FC = () => {
   const [showSettingsMenu, setShowSettingsMenu] = useState<boolean>(false);
   const [showSourceMenu, setShowSourceMenu] = useState<boolean>(false);
   const [showEpisodeDrawer, setShowEpisodeDrawer] = useState<boolean>(false);
-  const [selectedSeason, setSelectedSeason] = useState<number>(1);
+  const [drawerSeason, setDrawerSeason] = useState<number>(1);
   const [seasonEpisodes, setSeasonEpisodes] = useState<Episode[]>([]);
   const [seekFeedback, setSeekFeedback] = useState<'forward' | 'rewind' | null>(null);
   const [playPauseFeedback, setPlayPauseFeedback] = useState<'play' | 'pause' | null>(null);
   const [availableStreams, setAvailableStreams] = useState<StreamSource[]>([]);
-  const [embedTimeOffset, setEmbedTimeOffset] = useState<number | null>(null);
   const [isWindowMaximized, setIsWindowMaximized] = useState<boolean>(false);
 
   useEffect(() => {
@@ -120,52 +120,30 @@ export const VideoPlayer: React.FC = () => {
     }
   }, [isPlayerOpen]);
 
-  // Reset season and embed offset when opening new item
+  // Sync drawer season when opening an item/episode
   useEffect(() => {
     if (activeItem && isPlayerOpen) {
-      setSelectedSeason(1);
-      setEmbedTimeOffset(playerStartTime || null);
+      setDrawerSeason(playerSeason || 1);
+      setIsPlaying(true);
     }
-  }, [activeItem?.id, isPlayerOpen, playerStartTime]);
-
-  // Set initial estimated duration based on TMDB metadata so timeline scrubber has accurate duration
-  useEffect(() => {
-    if (activeItem && isPlayerOpen) {
-      const estimatedDuration = (activeEpisode?.runtime || activeItem.runtime || 110) * 60;
-      setDuration((prev) => (prev > 0 ? prev : estimatedDuration));
-      if (playerStartTime && playerStartTime > 0) {
-        setCurrentTime(playerStartTime);
-      }
-    }
-  }, [activeItem, activeEpisode, isPlayerOpen, playerStartTime]);
-
-  // Fetch exact runtime from TMDB if not already present on activeItem (e.g. from trending or search lists)
-  useEffect(() => {
-    if (activeItem && !activeItem.runtime && !activeEpisode?.runtime && isPlayerOpen) {
-      tmdb.getTitleDetails(activeItem.mediaType || 'movie', activeItem.id).then((details) => {
-        if (details?.runtime && details.runtime > 0) {
-          setDuration(details.runtime * 60);
-        }
-      });
-    }
-  }, [activeItem?.id, activeEpisode?.runtime, isPlayerOpen]);
+  }, [activeItem?.id, activeEpisode?.episodeNumber, playerSeason, isPlayerOpen]);
 
   // Fetch season episodes if TV show so user can switch episodes inside the player
   useEffect(() => {
     if (activeItem && activeItem.mediaType !== 'movie' && isPlayerOpen) {
-      tmdb.getSeasonEpisodes(activeItem.id, selectedSeason).then((eps) => {
+      tmdb.getSeasonEpisodes(activeItem.id, drawerSeason).then((eps) => {
         setSeasonEpisodes(eps);
       });
     }
-  }, [activeItem, selectedSeason, isPlayerOpen]);
+  }, [activeItem?.id, activeItem?.mediaType, drawerSeason, isPlayerOpen]);
 
-  // Resolve available streams when player opens
+  // Resolve available streams (VidLink & VidSrc) when player opens or active episode/season changes
   useEffect(() => {
     if (activeItem && isPlayerOpen) {
       const epNum = activeEpisode?.episodeNumber || 1;
-      const startTime = playerStartTime || undefined;
+      const activeSeasonNum = playerSeason || 1;
       streamResolver
-        .resolveStreams(activeItem, settings, selectedSeason, epNum, startTime)
+        .resolveStreams(activeItem, settings, activeSeasonNum, epNum)
         .then((streams) => {
           setAvailableStreams(streams);
           if (!activeStream && streams.length > 0) {
@@ -173,56 +151,37 @@ export const VideoPlayer: React.FC = () => {
           }
         });
     }
-  }, [activeItem, activeEpisode, isPlayerOpen, selectedSeason, settings, playerStartTime]);
+  }, [activeItem?.id, activeEpisode?.episodeNumber, playerSeason, isPlayerOpen, settings]);
 
-  // Listen to VidLink & standard embed postMessage events to synchronize scrubber & play state
+  // Listen to VidLink ended event for Auto-Play Next Episode (no timestamp/timer tracking)
   useEffect(() => {
     const handleMessage = (event: MessageEvent) => {
+      if (!event.origin.includes('vidlink.pro')) return;
       if (event.data?.type === 'PLAYER_EVENT' && event.data.data) {
-        const { event: evt, currentTime: cur, duration: dur } = event.data.data;
-        if (typeof cur === 'number' && !isNaN(cur)) {
-          setCurrentTime(cur);
-        }
-        if (typeof dur === 'number' && dur > 0 && !isNaN(dur)) {
-          setDuration(dur);
-        }
-        if (evt === 'play') {
-          setIsPlaying(true);
-        } else if (evt === 'pause') {
-          setIsPlaying(false);
+        const { event: evt } = event.data.data;
+        if (evt === 'ended' || evt === 'completed') {
+          if (activeItem && settings.autoPlayNext && activeItem.mediaType !== 'movie') {
+            playNextRef.current?.();
+          }
         }
       }
     };
 
     window.addEventListener('message', handleMessage);
     return () => window.removeEventListener('message', handleMessage);
-  }, []);
+  }, [activeItem, settings.autoPlayNext]);
 
   const currentStream = activeStream || availableStreams[0];
   const isEmbedMode =
     currentStream?.isEmbed ??
-    (currentStream?.url ? /vidlink|vidsrc|embed\.su|autoembed|2embed/i.test(currentStream.url) : true);
+    (currentStream?.url ? /vidlink|vidsrc/i.test(currentStream.url) : true);
 
-  // Build stream URL with unmuted start parameters & direct seeking sync
-  let currentStreamUrl =
+  // Build stream URL directly (never inject ?startAt= or reload on seek)
+  const currentStreamUrl =
     currentStream?.url ||
     (activeItem?.mediaType === 'movie'
-      ? `https://vidlink.pro/movie/${activeItem?.id || ''}?primaryColor=e50914&autoplay=false`
-      : `https://vidlink.pro/tv/${activeItem?.id || ''}/${selectedSeason}/${activeEpisode?.episodeNumber || 1}?primaryColor=e50914&autoplay=false`);
-
-  const effectiveStartTime = embedTimeOffset !== null ? embedTimeOffset : (playerStartTime || null);
-
-  if (effectiveStartTime && effectiveStartTime > 5 && currentStreamUrl.includes('vidlink.pro')) {
-    if (currentStreamUrl.includes('startAt=')) {
-      currentStreamUrl = currentStreamUrl.replace(/startAt=\d+/, `startAt=${Math.floor(effectiveStartTime)}`);
-    } else {
-      currentStreamUrl += `&startAt=${Math.floor(effectiveStartTime)}`;
-    }
-    // When seeking, ensure autoplay is set so stream resumes immediately
-    if (embedTimeOffset !== null && !currentStreamUrl.includes('autoplay=true')) {
-      currentStreamUrl = currentStreamUrl.replace('autoplay=false', 'autoplay=true');
-    }
-  }
+      ? `https://vidlink.pro/movie/${activeItem?.id || ''}?primaryColor=e50914&autoplay=true`
+      : `https://vidlink.pro/tv/${activeItem?.id || ''}/${playerSeason || 1}/${activeEpisode?.episodeNumber || 1}?primaryColor=e50914&autoplay=true`);
 
   // Initialize HLS.js for direct .m3u8 streams with Quality Switching
   useEffect(() => {
@@ -245,9 +204,6 @@ export const VideoPlayer: React.FC = () => {
               bitrate: lvl.bitrate,
             }));
             setQualityLevels(levels);
-            if (playerStartTime && playerStartTime > 10) {
-              videoRef.current!.currentTime = playerStartTime;
-            }
             videoRef.current?.play().catch(() => setIsPlaying(false));
           });
           hls.on(Hls.Events.LEVEL_SWITCHED, (_, data) => {
@@ -266,21 +222,7 @@ export const VideoPlayer: React.FC = () => {
         hlsRef.current = null;
       }
     };
-  }, [currentStreamUrl, isEmbedMode, playerStartTime]);
-
-  // Real-time playback progress ticker when playing in embed mode
-  useEffect(() => {
-    if (!isPlaying || !isPlayerOpen) return;
-    const tick = window.setInterval(() => {
-      setCurrentTime((prev) => {
-        const maxDur = duration || 7200;
-        if (prev >= maxDur) return prev;
-        return prev + 1;
-      });
-    }, 1000);
-
-    return () => window.clearInterval(tick);
-  }, [isPlaying, isPlayerOpen, duration]);
+  }, [currentStreamUrl, isEmbedMode]);
 
   // Netflix/YouTube Auto-hide controls timer (wakes up on mouse move, clicks, touch, scroll)
   const resetControlsTimeout = () => {
@@ -366,27 +308,13 @@ export const VideoPlayer: React.FC = () => {
     setTimeout(() => setPlayPauseFeedback(null), 600);
   };
 
-  // Play / Pause Toggle (Fully functional in both Embed and Native Video modes)
+  // Play / Pause Toggle (Native Video mode only; embeds handle playback internally)
   const togglePlay = () => {
+    if (isEmbedMode) return;
     resetControlsTimeout();
     const nextPlaying = !isPlaying;
     setIsPlaying(nextPlaying);
     triggerPlayPauseFeedback(nextPlaying ? 'play' : 'pause');
-
-    if (isEmbedMode) {
-      const iframe = iframeRef.current;
-      if (iframe && iframe.contentWindow) {
-        const action = nextPlaying ? 'play' : 'pause';
-        iframe.contentWindow.postMessage({ context: 'vidlink', action }, '*');
-        iframe.contentWindow.postMessage({ type: 'PLAYER_ACTION', action }, '*');
-        iframe.contentWindow.postMessage(
-          { event: 'command', func: nextPlaying ? 'playVideo' : 'pauseVideo' },
-          '*'
-        );
-        iframe.contentWindow.postMessage({ method: action }, '*');
-      }
-      return;
-    }
 
     const video = videoRef.current;
     if (!video) return;
@@ -397,8 +325,9 @@ export const VideoPlayer: React.FC = () => {
     }
   };
 
-  // Direct Seeking Controller tied to the stream behind it
+  // Direct Seeking Controller (Native Video mode only; never reloads embed iframes)
   const seekTo = (targetSeconds: number) => {
+    if (isEmbedMode) return;
     resetControlsTimeout();
     const maxDur = duration || 7200;
     const clamped = Math.max(0, Math.min(maxDur, Math.round(targetSeconds)));
@@ -407,23 +336,9 @@ export const VideoPlayer: React.FC = () => {
     if (videoRef.current) {
       videoRef.current.currentTime = clamped;
     }
-
-    if (isEmbedMode) {
-      // 1. Post message to player engine
-      const iframe = iframeRef.current;
-      if (iframe && iframe.contentWindow) {
-        iframe.contentWindow.postMessage({ context: 'vidlink', action: 'seek', time: clamped }, '*');
-        iframe.contentWindow.postMessage({ type: 'SEEK', time: clamped }, '*');
-        iframe.contentWindow.postMessage({ event: 'command', func: 'seekTo', args: [clamped, true] }, '*');
-      }
-
-      // 2. Update offset state to re-position stream at exact timestamp
-      setEmbedTimeOffset(clamped);
-      setIsPlaying(true);
-    }
   };
 
-  // Keyboard Shortcuts (Captured in capture phase so Spacebar & Seeking ALWAYS work)
+  // Keyboard Shortcuts (In embed mode, only Escape & F are handled so native iframe shortcuts like +10s/Space never collide)
   useEffect(() => {
     if (!isPlayerOpen) return;
 
@@ -433,7 +348,31 @@ export const VideoPlayer: React.FC = () => {
         return;
       }
 
-      // Spacebar ALWAYS works for play/pause
+      if (e.key.toLowerCase() === 'escape') {
+        if (showEpisodeDrawer) {
+          setShowEpisodeDrawer(false);
+        } else if (showSourceMenu) {
+          setShowSourceMenu(false);
+        } else if (showSettingsMenu) {
+          setShowSettingsMenu(false);
+        } else if (!isFullscreen) {
+          closePlayer();
+        }
+        return;
+      }
+
+      // Let embed iframes (VidLink / VidSrc) handle Space, F, ArrowLeft (+10s/-10s), etc. natively
+      if (isEmbedMode) {
+        return;
+      }
+
+      if (e.key.toLowerCase() === 'f') {
+        e.preventDefault();
+        toggleFullscreen();
+        return;
+      }
+
+      // Spacebar ALWAYS works for play/pause in native video mode
       if (e.code === 'Space' || e.key === ' ' || e.key === 'Spacebar') {
         e.preventDefault();
         e.stopPropagation();
@@ -483,10 +422,6 @@ export const VideoPlayer: React.FC = () => {
             return nv;
           });
           break;
-        case 'f':
-          e.preventDefault();
-          toggleFullscreen();
-          break;
         case 'm':
           e.preventDefault();
           toggleMute();
@@ -498,17 +433,6 @@ export const VideoPlayer: React.FC = () => {
         case 'n':
           e.preventDefault();
           handlePlayNextEpisode();
-          break;
-        case 'escape':
-          if (showEpisodeDrawer) {
-            setShowEpisodeDrawer(false);
-          } else if (showSourceMenu) {
-            setShowSourceMenu(false);
-          } else if (showSettingsMenu) {
-            setShowSettingsMenu(false);
-          } else if (!isFullscreen) {
-            closePlayer();
-          }
           break;
       }
     };
@@ -529,70 +453,43 @@ export const VideoPlayer: React.FC = () => {
     isEmbedMode,
   ]);
 
-  // Periodic Save Progress & Credits / Finish Detection
+  // Record Continue Watching bookmark (title, cover, and Season/Episode for series — no timer)
   useEffect(() => {
     if (!activeItem || !isPlayerOpen) return;
-
+    const isSeries = activeItem.mediaType !== 'movie';
     saveProgress({
       mediaId: activeItem.id,
       mediaType: activeItem.mediaType,
       title: activeItem.title,
       posterPath: activeItem.posterPath,
       backdropPath: activeItem.backdropPath,
-      currentTime: currentTime || (playerStartTime || 1),
-      duration: duration || 7200,
-      episode: activeEpisode?.episodeNumber,
+      currentTime: 0,
+      duration: 0,
+      season: isSeries ? playerSeason || 1 : undefined,
+      episode: isSeries ? activeEpisode?.episodeNumber || 1 : undefined,
       updatedAt: Date.now(),
     });
-
-    const interval = window.setInterval(() => {
-      if (duration > 0 && currentTime > 0) {
-        if (currentTime >= duration * 0.9) {
-          removeProgress(activeItem.id, activeEpisode?.episodeNumber);
-        } else {
-          saveProgress({
-            mediaId: activeItem.id,
-            mediaType: activeItem.mediaType,
-            title: activeItem.title,
-            posterPath: activeItem.posterPath,
-            backdropPath: activeItem.backdropPath,
-            currentTime,
-            duration,
-            episode: activeEpisode?.episodeNumber,
-            updatedAt: Date.now(),
-          });
-        }
-      }
-    }, 4000);
-
-    return () => window.clearInterval(interval);
-  }, [activeItem, activeEpisode, isPlayerOpen, duration, currentTime, playerStartTime]);
+  }, [activeItem?.id, activeEpisode?.episodeNumber, playerSeason, isPlayerOpen]);
 
   if (!isPlayerOpen || !activeItem) return null;
 
   const toggleMute = () => {
+    if (isEmbedMode) return;
     const nextMuted = !isMuted;
     const video = videoRef.current;
     if (video) {
       video.muted = nextMuted;
     }
-    if (isEmbedMode && iframeRef.current?.contentWindow) {
-      iframeRef.current.contentWindow.postMessage({ context: 'vidlink', action: nextMuted ? 'mute' : 'unmute' }, '*');
-      iframeRef.current.contentWindow.postMessage({ event: 'command', func: nextMuted ? 'mute' : 'unMute' }, '*');
-    }
     setIsMuted(nextMuted);
   };
 
   const handleVolumeChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (isEmbedMode) return;
     const val = parseFloat(e.target.value);
     setVolume(val);
     if (videoRef.current) {
       videoRef.current.volume = val;
       videoRef.current.muted = val === 0;
-    }
-    if (isEmbedMode && iframeRef.current?.contentWindow) {
-      iframeRef.current.contentWindow.postMessage({ context: 'vidlink', action: 'volume', volume: val }, '*');
-      iframeRef.current.contentWindow.postMessage({ event: 'command', func: 'setVolume', args: [val * 100] }, '*');
     }
     setIsMuted(val === 0);
   };
@@ -627,12 +524,12 @@ export const VideoPlayer: React.FC = () => {
     triggerSeekFeedback('forward');
   };
 
-  const handleSelectEpisode = (ep: Episode) => {
+  const handleSelectEpisode = (ep: Episode, targetSeason: number = drawerSeason) => {
     const updatedStreams = EMBED_SERVERS.map((server) => ({
-      id: `${server.id}-${activeItem.id}-${selectedSeason}-${ep.episodeNumber}`,
+      id: `${server.id}-${activeItem.id}-${targetSeason}-${ep.episodeNumber}`,
       name: `${server.name}`,
       quality: '4K',
-      url: server.buildTvUrl(activeItem.id, selectedSeason, ep.episodeNumber),
+      url: server.buildTvUrl(activeItem.id, targetSeason, ep.episodeNumber),
       provider: server.provider,
       size: server.badge,
       seeds: 9999,
@@ -642,7 +539,7 @@ export const VideoPlayer: React.FC = () => {
 
     const matchedStream =
       updatedStreams.find((s) => s.provider === currentStream?.provider) || updatedStreams[0];
-    openPlayer(activeItem, ep, matchedStream, null);
+    openPlayer(activeItem, ep, matchedStream, null, targetSeason);
     setShowEpisodeDrawer(false);
   };
 
@@ -650,9 +547,10 @@ export const VideoPlayer: React.FC = () => {
     if (!activeEpisode || seasonEpisodes.length === 0) return;
     const currentIndex = seasonEpisodes.findIndex((e) => e.episodeNumber === activeEpisode.episodeNumber);
     if (currentIndex >= 0 && currentIndex < seasonEpisodes.length - 1) {
-      handleSelectEpisode(seasonEpisodes[currentIndex + 1]);
+      handleSelectEpisode(seasonEpisodes[currentIndex + 1], drawerSeason);
     }
   };
+  playNextRef.current = handlePlayNextEpisode;
 
   const isNearEnd = duration > 30 && duration - currentTime <= 20;
   const isIntroRange = currentTime >= 10 && currentTime <= 95;
@@ -683,10 +581,10 @@ export const VideoPlayer: React.FC = () => {
       {/* 1. ACTUAL STREAM PLAYBACK ENGINE */}
       {isEmbedMode ? (
         <div className="relative w-full h-full max-w-full max-h-full flex items-center justify-center bg-black overflow-hidden">
-          {/* Multi-Server Embedded Stream Player (VidLink, VidSrc, EmbedSu, AutoEmbed, 2Embed) */}
+          {/* Embedded Stream Player (VidLink / VidSrc) */}
           <iframe
             ref={iframeRef}
-            key={`${currentStreamUrl}-${activeEpisode?.episodeNumber || 1}-${embedTimeOffset || 0}`}
+            key={`${currentStreamUrl}-${activeEpisode?.episodeNumber || 1}-${playerSeason || 1}`}
             src={currentStreamUrl}
             title={activeItem.title}
             allow="autoplay *; fullscreen *; encrypted-media *; picture-in-picture *"
@@ -699,7 +597,7 @@ export const VideoPlayer: React.FC = () => {
         /* Native HTML5 Video Player (Unmuted by default, supports resume) */
         <video
           ref={videoRef}
-          src={currentStreamUrl}
+          src={!currentStreamUrl.includes('.m3u8') ? currentStreamUrl : undefined}
           autoPlay
           playsInline
           muted={false}
@@ -716,7 +614,7 @@ export const VideoPlayer: React.FC = () => {
             }
           }}
           onEnded={() => {
-            removeProgress(activeItem.id, activeEpisode?.episodeNumber);
+            removeProgress(activeItem.id);
             handlePlayNextEpisode();
           }}
           onClick={togglePlay}
@@ -725,8 +623,8 @@ export const VideoPlayer: React.FC = () => {
         />
       )}
 
-      {/* On-screen Quick +10s / -10s UI Feedback */}
-      {seekFeedback && (
+      {/* On-screen Quick +10s / -10s UI Feedback (Native Player only) */}
+      {!isEmbedMode && seekFeedback && (
         <div className="absolute inset-0 flex items-center justify-center pointer-events-none z-40 animate-fade-in">
           <div className="flex items-center gap-3 px-6 py-4 rounded-3xl bg-black/90 border border-white/20 text-white backdrop-blur-2xl shadow-[0_0_50px_rgba(229,9,20,0.6)] transform scale-110 transition-all duration-300">
             {seekFeedback === 'forward' ? (
@@ -809,8 +707,8 @@ export const VideoPlayer: React.FC = () => {
             {seasonsCount > 1 && (
               <SeasonDropdown
                 seasonsCount={seasonsCount}
-                selectedSeason={selectedSeason}
-                onSelectSeason={setSelectedSeason}
+                selectedSeason={drawerSeason}
+                onSelectSeason={setDrawerSeason}
                 compact
                 align="right"
               />
@@ -828,12 +726,14 @@ export const VideoPlayer: React.FC = () => {
         {/* Drawer Body - Scrollable */}
         <div className="flex-1 overflow-y-auto p-3 space-y-2.5 custom-scrollbar">
           {seasonEpisodes.map((ep) => {
-            const isCurrent = (activeEpisode?.episodeNumber || 1) === ep.episodeNumber;
-            const epProgress = getProgress(activeItem.id, undefined, ep.episodeNumber);
-            const epProgressPct =
-              epProgress && epProgress.duration > 0
-                ? Math.min(100, Math.round((epProgress.currentTime / epProgress.duration) * 100))
-                : 0;
+            const isCurrent =
+              drawerSeason === (playerSeason || 1) &&
+              (activeEpisode?.episodeNumber || 1) === ep.episodeNumber;
+            const savedEp = getProgress(activeItem.id);
+            const isLastWatched =
+              savedEp &&
+              (savedEp.season ?? 1) === drawerSeason &&
+              savedEp.episode === ep.episodeNumber;
 
             return (
               <button
@@ -858,9 +758,9 @@ export const VideoPlayer: React.FC = () => {
                       <Play className="w-4 h-4 fill-current text-white" />
                     </div>
                   )}
-                  {epProgressPct > 0 && (
-                    <div className="absolute bottom-0 inset-x-0 h-1 bg-black/60">
-                      <div className="h-full bg-red-600" style={{ width: `${epProgressPct}%` }} />
+                  {isLastWatched && !isCurrent && (
+                    <div className="absolute bottom-1 right-1 px-1.5 py-0.5 rounded bg-red-600/90 text-[8px] font-bold text-white uppercase">
+                      Last
                     </div>
                   )}
                 </div>
@@ -919,7 +819,10 @@ export const VideoPlayer: React.FC = () => {
             <div ref={sourceMenuRef} className="relative inline-block">
               <button
                 type="button"
-                onClick={() => setShowSourceMenu(!showSourceMenu)}
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  setShowSourceMenu(!showSourceMenu);
+                }}
                 className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-bold transition-all duration-200 cursor-pointer select-none border shadow-md ${
                   showSourceMenu
                     ? 'btn-cinema-red text-white border-red-500 shadow-red-950/40'
@@ -955,9 +858,11 @@ export const VideoPlayer: React.FC = () => {
                         <button
                           key={source.id}
                           type="button"
-                          onClick={() => {
+                          onClick={(e) => {
+                            e.currentTarget.blur();
                             setActiveStream(source);
                             setShowSourceMenu(false);
+                            iframeRef.current?.focus();
                           }}
                           className={`w-full text-left px-3 py-2 rounded-xl text-xs flex flex-col gap-0.5 transition cursor-pointer ${
                             isSelected
@@ -983,17 +888,19 @@ export const VideoPlayer: React.FC = () => {
             {/* Movie / Episode Title */}
             <h2 className="text-white text-sm sm:text-base font-bold tracking-tight font-sans truncate max-w-sm sm:max-w-md">
               {activeItem.title}
-              {activeEpisode ? ` — S${selectedSeason}:E${activeEpisode.episodeNumber} ${activeEpisode.name}` : ''}
+              {activeEpisode ? ` — S${playerSeason || 1}:E${activeEpisode.episodeNumber} ${activeEpisode.name}` : ''}
             </h2>
           </div>
 
-          {/* Right: Episode Pill + Fullscreen */}
+          {/* Right: Episode Pill */}
           <div className="flex items-center gap-2.5">
-
             {activeItem.mediaType !== 'movie' && (
               <button
                 type="button"
-                onClick={() => setShowEpisodeDrawer(true)}
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  setShowEpisodeDrawer(true);
+                }}
                 className={`px-4 py-2 rounded-full text-xs font-bold flex items-center gap-2 border transition-all duration-200 cursor-pointer shadow-lg select-none ${
                   showEpisodeDrawer
                     ? 'btn-cinema-red text-white border-red-500 shadow-red-950/40'
@@ -1002,17 +909,6 @@ export const VideoPlayer: React.FC = () => {
               >
                 <Film className="w-3.5 h-3.5 text-red-500" />
                 <span>Episodes</span>
-              </button>
-            )}
-
-            {/* When in embed mode, provide a clean Fullscreen button in the top bar */}
-            {isEmbedMode && (
-              <button
-                onClick={toggleFullscreen}
-                className="p-2 rounded-full bg-zinc-900/90 hover:bg-zinc-800 text-zinc-300 hover:text-white transition border border-white/10 shadow-lg cursor-pointer"
-                title="Fullscreen (F)"
-              >
-                {isFullscreen ? <Minimize className="w-4 h-4" /> : <Maximize className="w-4 h-4" />}
               </button>
             )}
           </div>
@@ -1173,10 +1069,6 @@ export const VideoPlayer: React.FC = () => {
                             onClick={() => {
                               setPlaybackSpeed(speed);
                               if (videoRef.current) videoRef.current.playbackRate = speed;
-                              if (isEmbedMode && iframeRef.current?.contentWindow) {
-                                iframeRef.current.contentWindow.postMessage({ context: 'vidlink', action: 'setPlaybackRate', rate: speed }, '*');
-                                iframeRef.current.contentWindow.postMessage({ event: 'command', func: 'setPlaybackRate', args: [speed] }, '*');
-                              }
                               setShowSettingsMenu(false);
                             }}
                             className={`w-full text-left px-2.5 py-1.5 rounded-lg text-xs transition flex items-center justify-between cursor-pointer ${

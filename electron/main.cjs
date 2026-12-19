@@ -18,6 +18,7 @@ app.commandLine.appendSwitch('enable-gpu-rasterization');
 app.commandLine.appendSwitch('enable-zero-copy');
 app.commandLine.appendSwitch('ignore-gpu-blocklist');
 app.commandLine.appendSwitch('disable-features', 'OutOfBlinkCors');
+app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 
 // Known advertising networks, pop-unders, clickjackers & malicious trackers to kill at network layer
 const AD_PATTERNS = [

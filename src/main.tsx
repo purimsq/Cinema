@@ -10,6 +10,7 @@ try {
   if (!localStorage.getItem(FRESH_START_KEY)) {
     localStorage.removeItem('cinema_auth_user');
     localStorage.removeItem('cinema_accounts_registry_v1');
+    localStorage.removeItem('cinesphere_storage_v1');
     localStorage.removeItem('cinema-storage');
     localStorage.removeItem('cinema_pending_otp_v1');
     localStorage.removeItem('cinema_pending_signup_v1');

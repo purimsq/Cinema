@@ -15,19 +15,14 @@ import {
   KeyRound,
   Tv,
 } from 'lucide-react';
-import { useAuthStore, AuthModalView } from '../store/useAuthStore';
+import { useAuthStore } from '../store/useAuthStore';
 import {
   auth,
-  createUserWithEmailAndPassword,
-  signInWithEmailAndPassword,
   sendPasswordResetEmail,
-  updateProfile,
 } from '../services/firebase';
 import logoImg from '../assets/logo.png';
 import { otpService } from '../services/otpService';
 import { accountService } from '../services/accountService';
-import { cloudSync } from '../services/cloudSync';
-import { useCinemaStore } from '../store/useCinemaStore';
 
 export const AuthModal: React.FC = () => {
   const {
@@ -107,44 +102,18 @@ export const AuthModal: React.FC = () => {
 
     setIsLoading(true);
     try {
-      const userCredential = await signInWithEmailAndPassword(auth, cleanEmail, password);
-      const fbUser = userCredential.user;
-
-      const cinemaUser = {
-        uid: fbUser.uid,
-        email: fbUser.email,
-        displayName: fbUser.displayName || fbUser.email?.split('@')[0] || 'Cinema Member',
-        photoURL:
-          fbUser.photoURL ||
-          'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=120&q=80',
-        lastLoginAt: new Date().toISOString(),
-      };
-
+      const cinemaUser = await accountService.loginUser(cleanEmail, password);
       setUser(cinemaUser);
-      setSyncStatus('syncing');
-
-      // Sync Firestore Watchlist and Continue Watching with local store
-      const syncResult = await cloudSync.syncOnLogin(fbUser.uid, cinemaUser);
       setSyncStatus('synced');
 
-      setSuccessMessage(
-        `Welcome back! Synced ${syncResult.watchlistCount} saved titles & watch history.`
-      );
+      setSuccessMessage('Welcome back! Your library is synced.');
 
       setTimeout(() => {
         closeAuthModal();
       }, 900);
     } catch (err: any) {
       console.error('[Login Error]', err);
-      let msg = 'Failed to sign in. Please verify your credentials.';
-      if (err.code === 'auth/user-not-found' || err.code === 'auth/wrong-password' || err.code === 'auth/invalid-credential') {
-        msg = 'Incorrect email or password. You can recover your account below.';
-      } else if (err.code === 'auth/too-many-requests') {
-        msg = 'Too many failed login attempts. Please wait a moment or reset your password.';
-      } else if (err.code === 'auth/network-request-failed') {
-        msg = 'Network connection error. Please check your internet.';
-      }
-      setErrorMessage(msg);
+      setErrorMessage(err?.message || 'Incorrect email or password. Please try again.');
     } finally {
       setIsLoading(false);
     }
@@ -313,14 +282,26 @@ export const AuthModal: React.FC = () => {
 
     setIsLoading(true);
     try {
-      // Send Firebase password reset email + custom OTP notification
-      await sendPasswordResetEmail(auth, cleanEmail);
+      // Attempt Firebase password reset email if account exists in Firebase
+      try {
+        await sendPasswordResetEmail(auth, cleanEmail);
+      } catch (fbErr: any) {
+        if (fbErr?.code === 'auth/user-not-found') {
+          const existsLocally = await accountService.isEmailRegistered(cleanEmail);
+          if (!existsLocally) {
+            throw fbErr;
+          }
+        }
+      }
 
-      // Also send custom OTP recovery alert
-      await otpService.sendOtp(cleanEmail, 'recovery');
+      // Send custom OTP recovery alert
+      const otpRes = await otpService.sendOtp(cleanEmail, 'recovery');
+      if (!otpRes.success) {
+        throw new Error(otpRes.error || 'Failed to send recovery email.');
+      }
 
       setSuccessMessage(
-        `Account recovery instructions and password reset link have been sent to ${cleanEmail}. Please check your inbox and spam folder.`
+        `Account recovery instructions have been sent to ${cleanEmail}. Please check your inbox and spam folder.`
       );
     } catch (err: any) {
       console.error('[Recovery Error]', err);

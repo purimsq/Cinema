@@ -4,6 +4,7 @@ import { MediaItem } from '../types/cinema';
 import { useCinemaStore } from '../store/useCinemaStore';
 import { TOP_10_THIS_WEEK, tmdb } from '../services/tmdb';
 import { streamResolver } from '../services/streamResolver';
+import { isComingSoon } from '../utils/mediaStatus';
 
 interface Top10RowProps {
   onSelectMedia: (item: MediaItem) => void;
@@ -108,19 +109,21 @@ export const Top10Row: React.FC<Top10RowProps> = ({ onSelectMedia, onViewAll }) 
                   {item.voteAverage}
                 </div>
 
-                {/* Hover Play Button */}
-                <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
-                  <button
-                    onClick={async (e) => {
-                      e.stopPropagation();
-                      const resolved = await streamResolver.resolveStreams(item, settings, 1, 1);
-                      openPlayer(item, null, resolved[0]);
-                    }}
-                    className="p-3 rounded-full btn-cinema-red text-white shadow-xl hover:scale-110 transition cursor-pointer"
-                  >
-                    <Play className="w-4 h-4 fill-current ml-0.5" />
-                  </button>
-                </div>
+                {/* Hover Play Button (Released only) */}
+                {!isComingSoon(item) && (
+                  <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
+                    <button
+                      onClick={async (e) => {
+                        e.stopPropagation();
+                        const resolved = await streamResolver.resolveStreams(item, settings, 1, 1);
+                        openPlayer(item, null, resolved[0]);
+                      }}
+                      className="p-3 rounded-full btn-cinema-red text-white shadow-xl hover:scale-110 transition cursor-pointer"
+                    >
+                      <Play className="w-4 h-4 fill-current ml-0.5" />
+                    </button>
+                  </div>
+                )}
 
                 {/* Giant 3D Rank Number on Bottom Left */}
                 <div className="absolute -bottom-1 -left-1 z-20 pointer-events-none select-none">

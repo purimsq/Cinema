@@ -43,8 +43,8 @@ function saveAccountsRegistry(registry: Record<string, StoredAccount>) {
   }
 }
 
-// Simple deterministic hash for password comparison
-function hashPassword(pass: string): string {
+// Legacy deterministic hash (kept only for backwards-compatible verification & migration)
+function legacyHashPassword(pass: string): string {
   let hash = 0;
   for (let i = 0; i < pass.length; i++) {
     const char = pass.charCodeAt(i);
@@ -52,6 +52,38 @@ function hashPassword(pass: string): string {
     hash |= 0;
   }
   return 'h_' + Math.abs(hash).toString(36) + '_' + pass.length;
+}
+
+// Salted SHA-256 password hash via Web Crypto API (with legacy fallback)
+async function hashPassword(pass: string, existingSalt?: string): Promise<string> {
+  if (typeof crypto !== 'undefined' && crypto.subtle) {
+    const saltBytes = new Uint8Array(12);
+    if (!existingSalt) {
+      crypto.getRandomValues(saltBytes);
+    }
+    const salt =
+      existingSalt ||
+      Array.from(saltBytes)
+        .map((b) => b.toString(16).padStart(2, '0'))
+        .join('');
+    const data = new TextEncoder().encode(`${salt}:${pass}`);
+    const digest = await crypto.subtle.digest('SHA-256', data);
+    const hex = Array.from(new Uint8Array(digest))
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('');
+    return `sha256:${salt}:${hex}`;
+  }
+  return legacyHashPassword(pass);
+}
+
+async function verifyPasswordHash(pass: string, storedHash: string): Promise<boolean> {
+  if (storedHash.startsWith('sha256:')) {
+    const parts = storedHash.split(':');
+    if (parts.length !== 3) return false;
+    const recomputed = await hashPassword(pass, parts[1]);
+    return recomputed === storedHash;
+  }
+  return storedHash === legacyHashPassword(pass);
 }
 
 export const accountService = {
@@ -139,7 +171,7 @@ export const accountService = {
       email: cleanEmail,
       displayName: cleanName,
       photoURL: assignedAvatar,
-      passwordHash: hashPassword(password),
+      passwordHash: await hashPassword(password),
       createdAt: now,
       updatedAt: now,
     };
@@ -201,7 +233,14 @@ export const accountService = {
       const stored = registry[cleanEmail];
 
       if (stored) {
-        if (stored.passwordHash === hashPassword(password)) {
+        if (await verifyPasswordHash(password, stored.passwordHash)) {
+          // Upgrade legacy hash to salted SHA-256 seamlessly on login
+          if (!stored.passwordHash.startsWith('sha256:')) {
+            stored.passwordHash = await hashPassword(password);
+            stored.updatedAt = now;
+            registry[cleanEmail] = stored;
+            saveAccountsRegistry(registry);
+          }
           const cinemaUser: CinemaUser = {
             uid: stored.uid,
             email: stored.email,
@@ -247,12 +286,13 @@ export const accountService = {
         uid,
         email: cleanEmail,
         displayName: cleanEmail.split('@')[0],
-        passwordHash: hashPassword(newPassword),
+        photoURL: getRandomAvatar().url,
+        passwordHash: await hashPassword(newPassword),
         createdAt: now,
         updatedAt: now,
       };
     } else {
-      account.passwordHash = hashPassword(newPassword);
+      account.passwordHash = await hashPassword(newPassword);
       account.updatedAt = now;
     }
 

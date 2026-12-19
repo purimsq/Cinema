@@ -53,9 +53,9 @@ export const cloudSync = {
     });
     const mergedWatchlist = Array.from(watchlistMap.values());
 
-    // 2. Merge Watch History (by mediaId + episode)
+    // 2. Merge Continue Watching History (one latest entry per mediaId)
     const historyMap = new Map<string, WatchProgress>();
-    const getKey = (p: WatchProgress) => `${p.mediaId}_${p.episode ?? 0}`;
+    const getKey = (p: WatchProgress) => `${p.mediaId}`;
 
     (remoteHistory || []).forEach((p) => {
       if (p && p.mediaId) historyMap.set(getKey(p), p);
@@ -68,8 +68,8 @@ export const cloudSync = {
         if (!existing) {
           historyMap.set(key, p);
         } else {
-          // Keep the one with greater progress or more recent timestamp
-          if (p.currentTime >= existing.currentTime) {
+          // Keep whichever was updated more recently
+          if ((p.updatedAt || 0) >= (existing.updatedAt || 0)) {
             historyMap.set(key, p);
           }
         }

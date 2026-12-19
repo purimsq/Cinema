@@ -464,19 +464,14 @@ export const AuthPage: React.FC = () => {
         return;
       }
 
-      // 2. Register account via AccountService (resilient to Firebase configuration delays!)
+      // 2. Register account via AccountService (also dispatches Welcome Email)
       const cinemaUser = await accountService.registerUser(
         activeEmail,
         activePass,
         activeName
       );
 
-      // 3. Dispatch Onboarding / Welcome Email in background
-      otpService.sendWelcomeEmail(activeEmail, activeName).catch((err) => {
-        console.warn('[AuthPage] Welcome email background dispatch notice:', err);
-      });
-
-      // 4. Smooth Transition with SVG Tick & Homescreen Loader
+      // 3. Smooth Transition with SVG Tick & Homescreen Loader
       userToSetRef.current = cinemaUser;
       try {
         sessionStorage.setItem('cinema_auth_transitioning', 'true');
@@ -1297,10 +1292,24 @@ export const AuthPage: React.FC = () => {
                     <button
                       type="button"
                       disabled={resendCooldown > 0 || isLoading}
-                      onClick={() => {
-                        otpService.sendOtp(recoveryEmail, 'recovery');
-                        setResendCooldown(60);
-                        setSuccessMessage('Recovery code resent to your email.');
+                      onClick={async () => {
+                        if (resendCooldown > 0 || isLoading) return;
+                        setErrorMessage(null);
+                        setSuccessMessage(null);
+                        setIsLoading(true);
+                        try {
+                          const res = await otpService.sendOtp(recoveryEmail.trim(), 'recovery');
+                          if (!res.success) {
+                            throw new Error(res.error || 'Failed to resend recovery passcode.');
+                          }
+                          setResendCooldown(60);
+                          setSuccessMessage('Recovery code resent to your email.');
+                        } catch (err: any) {
+                          triggerShake();
+                          setErrorMessage(err?.message || 'Failed to resend recovery code.');
+                        } finally {
+                          setIsLoading(false);
+                        }
                       }}
                       className="text-red-400 hover:text-red-300 font-semibold disabled:text-zinc-600 transition cursor-pointer"
                     >

@@ -1,21 +1,27 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
-import { Search, ChevronDown, Home, Film, Tv, TrendingUp, Bookmark, ArrowLeft, X } from 'lucide-react';
+import { Search, ChevronDown, Home, Film, Tv, TrendingUp, Bookmark, ArrowLeft, X, Wand2 } from 'lucide-react';
 import { useCinemaStore } from '../store/useCinemaStore';
 import { useAuthStore } from '../store/useAuthStore';
 import { ProfileDropdown } from './ProfileDropdown';
+import { FilterBar } from './FilterBar';
+import { DiscoverFilters } from '../types/cinema';
 import logoImg from '../assets/logo.png';
 
 interface NavbarProps {
   onOpenSettings: () => void;
   activeCategory: 'home' | 'movies' | 'series' | 'trending' | 'mylist';
   setActiveCategory: (cat: 'home' | 'movies' | 'series' | 'trending' | 'mylist') => void;
+  homeFilters?: DiscoverFilters;
+  onHomeFiltersChange?: (next: DiscoverFilters) => void;
 }
 
 export const Navbar: React.FC<NavbarProps> = ({
   onOpenSettings,
   activeCategory,
   setActiveCategory,
+  homeFilters,
+  onHomeFiltersChange,
 }) => {
   const navigate = useNavigate();
   const location = useLocation();
@@ -26,9 +32,20 @@ export const Navbar: React.FC<NavbarProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [isProfileOpen, setIsProfileOpen] = useState(false);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const lastNonSearchRouteRef = useRef<string>('/');
 
   const isTitlePage = location.pathname.startsWith('/title');
   const isSearchPage = location.pathname.startsWith('/search');
+  const isPickPage = location.pathname.startsWith('/pick');
+  const isHomePage = location.pathname === '/';
+  const isNavCategoryHighlighted = !isSearchPage && !isPickPage && !isTitlePage;
+
+  // Remember last non-search route so closing search returns cleanly in one click
+  useEffect(() => {
+    if (!isSearchPage) {
+      lastNonSearchRouteRef.current = `${location.pathname}${location.search}`;
+    }
+  }, [location.pathname, location.search, isSearchPage]);
 
   // Close profile dropdown on navigation
   useEffect(() => {
@@ -42,12 +59,13 @@ export const Navbar: React.FC<NavbarProps> = ({
     }
   }, [isSearchOpen]);
 
-  // Keep search bar in sync if already on /search
+  // Keep search bar in sync with URL without clobbering spaces mid-typing
   useEffect(() => {
     if (isSearchPage) {
       setIsSearchOpen(true);
       const params = new URLSearchParams(location.search);
-      setSearchQuery(params.get('q') || '');
+      const urlQ = params.get('q') || '';
+      setSearchQuery((prev) => (prev.trim() === urlQ.trim() ? prev : urlQ));
     } else {
       setSearchQuery('');
       setIsSearchOpen(false);
@@ -56,18 +74,23 @@ export const Navbar: React.FC<NavbarProps> = ({
 
   const handleSearchChange = (val: string) => {
     setSearchQuery(val);
+    const params = isSearchPage ? new URLSearchParams(location.search) : new URLSearchParams();
     if (val.trim()) {
-      navigate(`/search?q=${encodeURIComponent(val.trim())}`);
+      params.set('q', val.trim());
     } else {
-      navigate('/search');
+      params.delete('q');
     }
+    const qs = params.toString();
+    const target = qs ? `/search?${qs}` : '/search';
+    // Use replace: true when already on /search so typing doesn't create one history entry per letter
+    navigate(target, { replace: isSearchPage });
   };
 
   const handleCloseSearch = () => {
     setIsSearchOpen(false);
     setSearchQuery('');
     if (isSearchPage) {
-      navigate(-1);
+      navigate(lastNonSearchRouteRef.current || '/', { replace: true });
     }
   };
 
@@ -117,18 +140,19 @@ export const Navbar: React.FC<NavbarProps> = ({
           </button>
         </div>
 
-        {/* Floating Frosted Glass Pill Navbar (Center) */}
-        <nav className="pointer-events-auto hidden md:flex items-center gap-6 sm:gap-8 px-8 py-3 rounded-full frosted-glass-pill text-sm sm:text-[15px] font-semibold transition-all shadow-[0_8px_32px_rgba(0,0,0,0.65)] border border-white/15">
+        {/* Floating Frosted Glass Pill Navbar + Subtle Home Filter Trigger (Center) */}
+        <div className="pointer-events-auto hidden md:flex items-center gap-2.5">
+          <nav className="flex items-center gap-6 sm:gap-8 px-8 py-3 rounded-full frosted-glass-pill text-sm sm:text-[15px] font-semibold transition-all shadow-[0_8px_32px_rgba(0,0,0,0.65)] border border-white/15">
           <button
             onClick={() => setActiveCategory('home')}
             className={`relative transition cursor-pointer ${
-              activeCategory === 'home' && !isSearchPage
+              activeCategory === 'home' && isNavCategoryHighlighted
                 ? 'text-white font-bold'
                 : 'text-zinc-400 hover:text-white'
             }`}
           >
             Home
-            {activeCategory === 'home' && !isSearchPage && (
+            {activeCategory === 'home' && isNavCategoryHighlighted && (
               <span className="absolute -bottom-1.5 left-1/2 -translate-x-1/2 w-4 h-0.5 bg-red-600 rounded-full shadow-[0_0_10px_#ef4444]" />
             )}
           </button>
@@ -136,13 +160,13 @@ export const Navbar: React.FC<NavbarProps> = ({
           <button
             onClick={() => setActiveCategory('movies')}
             className={`relative transition cursor-pointer ${
-              activeCategory === 'movies' && !isSearchPage
+              activeCategory === 'movies' && isNavCategoryHighlighted
                 ? 'text-white font-bold'
                 : 'text-zinc-400 hover:text-white'
             }`}
           >
             Movies
-            {activeCategory === 'movies' && !isSearchPage && (
+            {activeCategory === 'movies' && isNavCategoryHighlighted && (
               <span className="absolute -bottom-1.5 left-1/2 -translate-x-1/2 w-4 h-0.5 bg-red-600 rounded-full shadow-[0_0_10px_#ef4444]" />
             )}
           </button>
@@ -150,13 +174,13 @@ export const Navbar: React.FC<NavbarProps> = ({
           <button
             onClick={() => setActiveCategory('series')}
             className={`relative transition cursor-pointer ${
-              activeCategory === 'series' && !isSearchPage
+              activeCategory === 'series' && isNavCategoryHighlighted
                 ? 'text-white font-bold'
                 : 'text-zinc-400 hover:text-white'
             }`}
           >
             Series
-            {activeCategory === 'series' && !isSearchPage && (
+            {activeCategory === 'series' && isNavCategoryHighlighted && (
               <span className="absolute -bottom-1.5 left-1/2 -translate-x-1/2 w-4 h-0.5 bg-red-600 rounded-full shadow-[0_0_10px_#ef4444]" />
             )}
           </button>
@@ -164,13 +188,13 @@ export const Navbar: React.FC<NavbarProps> = ({
           <button
             onClick={() => setActiveCategory('trending')}
             className={`relative transition cursor-pointer ${
-              activeCategory === 'trending' && !isSearchPage
+              activeCategory === 'trending' && isNavCategoryHighlighted
                 ? 'text-white font-bold'
                 : 'text-zinc-400 hover:text-white'
             }`}
           >
             Trending
-            {activeCategory === 'trending' && !isSearchPage && (
+            {activeCategory === 'trending' && isNavCategoryHighlighted && (
               <span className="absolute -bottom-1.5 left-1/2 -translate-x-1/2 w-4 h-0.5 bg-red-600 rounded-full shadow-[0_0_10px_#ef4444]" />
             )}
           </button>
@@ -178,7 +202,7 @@ export const Navbar: React.FC<NavbarProps> = ({
           <button
             onClick={() => setActiveCategory('mylist')}
             className={`relative transition flex items-center gap-1.5 cursor-pointer ${
-              activeCategory === 'mylist' && !isSearchPage
+              activeCategory === 'mylist' && isNavCategoryHighlighted
                 ? 'text-white font-bold'
                 : 'text-zinc-400 hover:text-white'
             }`}
@@ -189,7 +213,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                 {watchlist.length}
               </span>
             )}
-            {activeCategory === 'mylist' && !isSearchPage && (
+            {activeCategory === 'mylist' && isNavCategoryHighlighted && (
               <span className="absolute -bottom-1.5 left-1/2 -translate-x-1/2 w-4 h-0.5 bg-red-600 rounded-full shadow-[0_0_10px_#ef4444]" />
             )}
           </button>
@@ -208,6 +232,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                   className="bg-transparent text-white text-sm placeholder-zinc-500 focus:outline-none w-44 sm:w-60 font-sans"
                 />
                 <button
+                  type="button"
                   onClick={handleCloseSearch}
                   className="text-zinc-400 hover:text-white cursor-pointer"
                   title="Close Search"
@@ -230,13 +255,65 @@ export const Navbar: React.FC<NavbarProps> = ({
           </div>
         </nav>
 
+        {(isHomePage || isPickPage) && (
+          <div className="flex items-center gap-2">
+            {isHomePage && homeFilters && onHomeFiltersChange && (
+              <FilterBar
+                filters={homeFilters}
+                onChange={onHomeFiltersChange}
+                subtle
+                align="right"
+              />
+            )}
+
+            <button
+              type="button"
+              onClick={() => navigate('/pick')}
+              className={`h-9 px-3.5 rounded-full text-xs font-semibold flex items-center gap-1.5 border transition-all duration-200 cursor-pointer backdrop-blur-xl active:scale-95 ${
+                isPickPage
+                  ? 'bg-[#14141d]/95 border-red-500/60 text-white shadow-[0_0_20px_rgba(229,9,20,0.28)]'
+                  : 'bg-zinc-900/35 hover:bg-zinc-900/80 border-white/10 hover:border-red-500/40 text-zinc-400 hover:text-white shadow-[0_8px_24px_rgba(0,0,0,0.35)]'
+              }`}
+              title="Help me pick a movie or series"
+            >
+              <Wand2 className="w-3.5 h-3.5 text-amber-400" />
+              <span>Pick</span>
+            </button>
+          </div>
+        )}
+        </div>
+
         {/* User Profile & Settings (Right - Padded from floating window controls) */}
         <div className="pointer-events-auto flex items-center gap-3 pr-24 sm:pr-28">
+          {(isHomePage || isPickPage) && (
+            <div className="md:hidden flex items-center gap-1.5">
+              {isHomePage && homeFilters && onHomeFiltersChange && (
+                <FilterBar
+                  filters={homeFilters}
+                  onChange={onHomeFiltersChange}
+                  subtle
+                  align="right"
+                />
+              )}
+              <button
+                type="button"
+                onClick={() => navigate('/pick')}
+                className={`h-9 px-3 rounded-full text-xs font-semibold flex items-center gap-1.5 border transition-all duration-200 cursor-pointer backdrop-blur-xl active:scale-95 ${
+                  isPickPage
+                    ? 'bg-[#14141d]/95 border-red-500/60 text-white'
+                    : 'bg-zinc-900/35 hover:bg-zinc-900/80 border-white/10 text-zinc-400 hover:text-white'
+                }`}
+                title="Help me pick a movie or series"
+              >
+                <Wand2 className="w-3.5 h-3.5 text-amber-400" />
+              </button>
+            </div>
+          )}
           {/* Mobile search trigger */}
           <button
             onClick={() => {
               if (isSearchPage) {
-                navigate(-1);
+                navigate(lastNonSearchRouteRef.current || '/', { replace: true });
               } else {
                 navigate('/search');
               }

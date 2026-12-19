@@ -18,6 +18,7 @@ import { useAuthStore } from '../store/useAuthStore';
 import { useCinemaStore } from '../store/useCinemaStore';
 import { AvatarPickerModal } from './AvatarPickerModal';
 import { SignOutConfirmModal } from './SignOutConfirmModal';
+import logoImg from '../assets/logo.png';
 
 interface ProfileDropdownProps {
   isOpen: boolean;
@@ -85,7 +86,7 @@ export const ProfileDropdown: React.FC<ProfileDropdownProps> = ({
               >
                 <div className="w-12 h-12 rounded-full overflow-hidden ring-2 ring-red-600/70 shadow-md bg-black">
                   <img
-                    src={user.photoURL || '/logo.png'}
+                    src={user.photoURL || logoImg}
                     alt={user.displayName || 'Cinema User'}
                     className="w-full h-full object-cover object-center group-hover:scale-110 transition duration-300"
                   />
@@ -225,7 +226,7 @@ export const ProfileDropdown: React.FC<ProfileDropdownProps> = ({
                   Playback & Engine Settings
                 </div>
                 <div className="text-[10px] text-zinc-400">
-                  TorBox, TMDB API, quality & auto-play
+                  TMDB API, auto-play next &amp; library
                 </div>
               </div>
             </div>

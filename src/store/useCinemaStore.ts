@@ -35,7 +35,7 @@ interface CinemaStore {
   // Actions for Watch Progress (Continue Watching)
   saveProgress: (progress: WatchProgress) => void;
   getProgress: (mediaId: number, season?: number, episode?: number) => WatchProgress | undefined;
-  removeProgress: (mediaId: number, episode?: number) => void;
+  removeProgress: (mediaId: number, episode?: number, season?: number) => void;
   setWatchHistory: (history: WatchProgress[]) => void;
 
   // Cloud sync helper
@@ -46,6 +46,7 @@ interface CinemaStore {
   activeItem: MediaItem | null;
   activeEpisode: Episode | null;
   activeStream: StreamSource | null;
+  playerSeason: number;
   playerStartTime: number | null;
   isPlayerOpen: boolean;
   
@@ -54,7 +55,8 @@ interface CinemaStore {
     item: MediaItem,
     episode?: Episode | null,
     stream?: StreamSource | null,
-    startTime?: number | null
+    startTime?: number | null,
+    season?: number
   ) => void;
   closePlayer: () => void;
   setActiveStream: (stream: StreamSource) => void;
@@ -110,20 +112,9 @@ export const useCinemaStore = create<CinemaStore>()(
       },
 
       saveProgress: (progress) => {
+        // Store one latest Continue Watching entry per title (with season & episode for series)
         set((state) => {
-          // If user reached the credits (>= 90% watched) or barely started, don't keep in continue watching
-          const isFinished = progress.duration > 0 && progress.currentTime >= progress.duration * 0.90;
-          if (isFinished) {
-            return {
-              watchHistory: state.watchHistory.filter(
-                (p) => !(p.mediaId === progress.mediaId && p.episode === progress.episode)
-              ),
-            };
-          }
-
-          const filtered = state.watchHistory.filter(
-            (p) => !(p.mediaId === progress.mediaId && p.episode === progress.episode)
-          );
+          const filtered = state.watchHistory.filter((p) => p.mediaId !== progress.mediaId);
           return {
             watchHistory: [progress, ...filtered].slice(0, 50),
           };
@@ -135,17 +126,18 @@ export const useCinemaStore = create<CinemaStore>()(
         const history = get().watchHistory;
         if (episode !== undefined) {
           return history.find(
-            (p) => p.mediaId === mediaId && p.episode === episode
+            (p) =>
+              p.mediaId === mediaId &&
+              (season === undefined || (p.season ?? 1) === season) &&
+              p.episode === episode
           );
         }
         return history.find((p) => p.mediaId === mediaId);
       },
 
-      removeProgress: (mediaId, episode) => {
+      removeProgress: (mediaId) => {
         set((state) => ({
-          watchHistory: state.watchHistory.filter(
-            (p) => !(p.mediaId === mediaId && (episode === undefined || p.episode === episode))
-          ),
+          watchHistory: state.watchHistory.filter((p) => p.mediaId !== mediaId),
         }));
         triggerCloudSync();
       },
@@ -170,21 +162,17 @@ export const useCinemaStore = create<CinemaStore>()(
       activeItem: null,
       activeEpisode: null,
       activeStream: null,
+      playerSeason: 1,
       playerStartTime: null,
       isPlayerOpen: false,
 
-      openPlayer: (item, episode = null, stream = null, startTime = null) => {
-        // If no explicit startTime passed, check if we have saved progress
-        const savedTime =
-          startTime !== null && startTime !== undefined
-            ? startTime
-            : get().getProgress(item.id, undefined, episode?.episodeNumber)?.currentTime || null;
-
+      openPlayer: (item, episode = null, stream = null, _startTime = null, season = 1) => {
         set({
           activeItem: item,
           activeEpisode: episode,
           activeStream: stream,
-          playerStartTime: savedTime,
+          playerSeason: season,
+          playerStartTime: null,
           isPlayerOpen: true,
         });
       },

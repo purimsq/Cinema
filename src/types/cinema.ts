@@ -12,6 +12,11 @@ export interface MediaItem {
   voteAverage: number;
   voteCount?: number;
   genres: string[];
+  genreIds?: number[];
+  originalLanguage?: string;
+  status?: string;
+  hasDigitalRelease?: boolean;
+  digitalReleaseDate?: string | null;
   runtime?: number;
   numberOfSeasons?: number;
   numberOfEpisodes?: number;
@@ -65,7 +70,7 @@ export interface StreamSource {
   url: string;
   size?: string;
   seeds?: number;
-  provider: 'Torbox' | 'Real-Debrid' | 'Direct' | 'Demo' | 'VidLink' | 'VidSrc' | 'EmbedSu' | 'AutoEmbed' | '2Embed' | string;
+  provider: 'VidLink' | 'VidSrc' | 'Direct' | string;
   isCached?: boolean;
   isEmbed?: boolean;
 }
@@ -90,4 +95,17 @@ export interface AppSettings {
   autoPlayNext: boolean;
   defaultQuality: 'auto' | '1080p' | '4K';
   preferredAudioLanguage: string;
+}
+
+export type DiscoverContentType = 'all' | 'movie' | 'tv' | 'animation' | 'anime' | 'kdrama';
+export type ReleaseStatusFilter = 'all' | 'released' | 'upcoming';
+export type DiscoverSortBy = 'popularity.desc' | 'vote_average.desc' | 'newest';
+
+export interface DiscoverFilters {
+  contentType: DiscoverContentType;
+  genres: string[];
+  status: ReleaseStatusFilter;
+  sortBy: DiscoverSortBy;
+  year: string;
+  minRating: number;
 }

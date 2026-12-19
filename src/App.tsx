@@ -1,7 +1,8 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, Suspense, lazy } from 'react';
 import { Routes, Route, useNavigate, useLocation, Navigate } from 'react-router-dom';
-import { Bookmark, Keyboard } from 'lucide-react';
-import { MediaItem, WatchProgress } from './types/cinema';
+import { Bookmark, Keyboard, Loader2 } from 'lucide-react';
+import { MediaItem, WatchProgress, DiscoverFilters } from './types/cinema';
+import { DEFAULT_FILTERS } from './utils/genres';
 import { useCinemaStore } from './store/useCinemaStore';
 import { tmdb } from './services/tmdb';
 import { Navbar } from './components/Navbar';
@@ -9,12 +10,22 @@ import { HomePage } from './pages/HomePage';
 import { TitleDetailPage } from './pages/TitleDetailPage';
 import { SearchPage } from './pages/SearchPage';
 import { VideoPlayer } from './components/VideoPlayer';
+
+const PickForMePage = lazy(() => import('./pages/PickForMePage'));
+
+const RouteSpinner: React.FC = () => (
+  <div className="min-h-[82vh] flex flex-col items-center justify-center gap-3 pt-16 animate-fade-in">
+    <Loader2 className="w-7 h-7 text-red-500 animate-spin" />
+    <p className="text-xs font-medium text-zinc-400">Loading...</p>
+  </div>
+);
 import { SettingsModal } from './components/SettingsModal';
 import { AuthModal } from './components/AuthModal';
 import { MediaCard } from './components/MediaCard';
 import { AuthPage } from './pages/AuthPage';
 import { TitleBar } from './components/TitleBar';
 import { useAuthStore, initAuthListener } from './store/useAuthStore';
+import logoImg from './assets/logo.png';
 
 // My List (Watchlist) Component (Compact)
 const MyListPage: React.FC<{ onOpenModal: (item: MediaItem) => void }> = ({ onOpenModal }) => {
@@ -80,6 +91,7 @@ export const App: React.FC = () => {
   const { user } = useAuthStore();
 
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [homeFilters, setHomeFilters] = useState<DiscoverFilters>(DEFAULT_FILTERS);
 
   // Initialize Firebase Auth listener & cloud sync
   useEffect(() => {
@@ -96,9 +108,10 @@ export const App: React.FC = () => {
     }
   }, [settings.tmdbApiKey]);
 
-  // Scroll to top on route change
+  // Scroll to top and reset filters on route change
   useEffect(() => {
     window.scrollTo({ top: 0, behavior: 'instant' });
+    setHomeFilters(DEFAULT_FILTERS);
   }, [location.pathname]);
 
   // Determine active category based on URL path
@@ -175,6 +188,8 @@ export const App: React.FC = () => {
         onOpenSettings={() => setIsSettingsOpen(true)}
         activeCategory={activeCategory}
         setActiveCategory={handleCategoryChange}
+        homeFilters={homeFilters}
+        onHomeFiltersChange={setHomeFilters}
       />
 
       {/* Main Routed Content */}
@@ -182,25 +197,61 @@ export const App: React.FC = () => {
         <Routes>
           <Route
             path="/"
-            element={<HomePage activeCategory="home" onOpenModal={handleOpenTitle} />}
+            element={
+              <HomePage
+                activeCategory="home"
+                onOpenModal={handleOpenTitle}
+                filters={homeFilters}
+                onFiltersChange={setHomeFilters}
+              />
+            }
           />
           <Route
             path="/movies"
-            element={<HomePage activeCategory="movies" onOpenModal={handleOpenTitle} />}
+            element={
+              <HomePage
+                activeCategory="movies"
+                onOpenModal={handleOpenTitle}
+                filters={homeFilters}
+                onFiltersChange={setHomeFilters}
+              />
+            }
           />
           <Route
             path="/series"
-            element={<HomePage activeCategory="series" onOpenModal={handleOpenTitle} />}
+            element={
+              <HomePage
+                activeCategory="series"
+                onOpenModal={handleOpenTitle}
+                filters={homeFilters}
+                onFiltersChange={setHomeFilters}
+              />
+            }
           />
           <Route
             path="/trending"
-            element={<HomePage activeCategory="trending" onOpenModal={handleOpenTitle} />}
+            element={
+              <HomePage
+                activeCategory="trending"
+                onOpenModal={handleOpenTitle}
+                filters={homeFilters}
+                onFiltersChange={setHomeFilters}
+              />
+            }
           />
           <Route
             path="/mylist"
             element={<MyListPage onOpenModal={handleOpenTitle} />}
           />
           <Route path="/search" element={<SearchPage />} />
+          <Route
+            path="/pick"
+            element={
+              <Suspense fallback={<RouteSpinner />}>
+                <PickForMePage />
+              </Suspense>
+            }
+          />
           <Route path="/title/:type/:id" element={<TitleDetailPage />} />
           <Route path="/title/:id" element={<TitleDetailPage />} />
           <Route path="*" element={<Navigate to="/" replace />} />
@@ -212,7 +263,7 @@ export const App: React.FC = () => {
         <footer className="border-t border-white/5 bg-[#050507] py-6 text-xs text-zinc-500">
           <div className="max-w-7xl mx-auto px-6 sm:px-12 flex flex-col md:flex-row items-center justify-between gap-3">
             <div className="flex items-center gap-2">
-              <img src="/logo.png" alt="Cinema Logo" className="w-5 h-5 object-contain" />
+              <img src={logoImg} alt="Cinema Logo" className="w-5 h-5 object-contain" />
               <span className="font-bold text-white">Cinema</span>
               <span>— Ad-Free High Speed Streaming Engine</span>
             </div>

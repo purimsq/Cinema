@@ -4,6 +4,7 @@ import { MediaItem } from '../types/cinema';
 import { useCinemaStore } from '../store/useCinemaStore';
 import { HERO_SLIDES, TOP_10_THIS_WEEK, WIDESCREEN_SERIES } from '../services/tmdb';
 import { streamResolver } from '../services/streamResolver';
+import { isComingSoon } from '../utils/mediaStatus';
 
 interface SurpriseMeBannerProps {
   onSurpriseMe: (item: MediaItem) => void;
@@ -15,7 +16,9 @@ export const SurpriseMeBanner: React.FC<SurpriseMeBannerProps> = ({ onSurpriseMe
   const [pickedItem, setPickedItem] = useState<MediaItem | null>(null);
   const [tempTitle, setTempTitle] = useState('');
 
-  const pool = [...HERO_SLIDES, ...TOP_10_THIS_WEEK, ...WIDESCREEN_SERIES];
+  const pool = [...HERO_SLIDES, ...TOP_10_THIS_WEEK, ...WIDESCREEN_SERIES].filter(
+    (item) => !isComingSoon(item)
+  );
 
   const handleStartRoulette = () => {
     setIsRolling(true);

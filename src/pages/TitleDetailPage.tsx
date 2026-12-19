@@ -1,16 +1,15 @@
 import React, { useState, useEffect } from 'react';
-import { useParams, useNavigate, Link } from 'react-router-dom';
+import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Play,
   Plus,
   Check,
   Star,
   Clock,
-  ArrowLeft,
   Share2,
   Film,
-  ChevronDown,
-  X
+  X,
+  Calendar,
 } from 'lucide-react';
 import { MediaItem, Episode, StreamSource } from '../types/cinema';
 import { tmdb } from '../services/tmdb';
@@ -18,15 +17,27 @@ import { streamResolver } from '../services/streamResolver';
 import { useCinemaStore } from '../store/useCinemaStore';
 import { MediaCard } from '../components/MediaCard';
 import { SeasonDropdown } from '../components/SeasonDropdown';
+import {
+  isComingSoon,
+  isUnreleasedDate,
+  formatReleaseDateLabel,
+  formatShortReleaseDate,
+  getComingSoonLabel,
+  getComingSoonPillLabel,
+} from '../utils/mediaStatus';
 
 export const TitleDetailPage: React.FC = () => {
   const { type, id } = useParams<{ type?: string; id: string }>();
+  const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const { openPlayer, addToWatchlist, removeFromWatchlist, isInWatchlist, settings, getProgress } = useCinemaStore();
 
+  const urlSeason = Number(searchParams.get('season')) || 0;
+  const urlEpisode = Number(searchParams.get('episode')) || 0;
+
   const [media, setMedia] = useState<MediaItem | null>(null);
   const [loading, setLoading] = useState(true);
-  const [selectedSeason, setSelectedSeason] = useState(1);
+  const [selectedSeason, setSelectedSeason] = useState(urlSeason > 0 ? urlSeason : 1);
   const [episodes, setEpisodes] = useState<Episode[]>([]);
   const [loadingEpisodes, setLoadingEpisodes] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
@@ -41,6 +52,9 @@ export const TitleDetailPage: React.FC = () => {
     setLoading(true);
     window.scrollTo({ top: 0, behavior: 'smooth' });
 
+    const saved = getProgress(mediaId);
+    setSelectedSeason(urlSeason > 0 ? urlSeason : (saved?.season || 1));
+
     tmdb.getTitleDetails(mediaType, mediaId).then((data) => {
       if (isMounted) {
         setMedia(data);
@@ -51,7 +65,7 @@ export const TitleDetailPage: React.FC = () => {
     return () => {
       isMounted = false;
     };
-  }, [mediaType, mediaId]);
+  }, [mediaType, mediaId, urlSeason]);
 
   // Fetch Episodes when Season Changes
   useEffect(() => {
@@ -101,8 +115,22 @@ export const TitleDetailPage: React.FC = () => {
   }, [showTrailer]);
 
   const inWatchlist = media ? isInWatchlist(media.id) : false;
+  const comingSoon = isComingSoon(media);
   const savedProgress = media ? getProgress(media.id) : undefined;
-  const hasProgress = savedProgress && savedProgress.currentTime > 15 && savedProgress.duration > 0;
+  const bookmarkedSeason = urlSeason > 0 ? urlSeason : (savedProgress?.season || 1);
+  const bookmarkedEpisode = urlEpisode > 0 ? urlEpisode : (savedProgress?.episode || 0);
+
+  // Scroll highlighted episode into view when arriving from Continue Watching with ?episode=
+  useEffect(() => {
+    if (!loadingEpisodes && urlEpisode > 0 && episodes.length > 0) {
+      const el = document.getElementById(`episode-card-${urlEpisode}`);
+      if (el) {
+        setTimeout(() => {
+          el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }, 120);
+      }
+    }
+  }, [loadingEpisodes, urlEpisode, episodes.length]);
 
   const handleShare = () => {
     navigator.clipboard.writeText(window.location.href);
@@ -111,15 +139,40 @@ export const TitleDetailPage: React.FC = () => {
   };
 
   const handlePlayNow = async (episode?: Episode, stream?: StreamSource) => {
-    if (!media) return;
+    if (!media || comingSoon) return;
+    if (episode && isUnreleasedDate(episode.airDate)) return;
+    const isSeries = media.mediaType !== 'movie';
+    const seasonToPlay = episode ? selectedSeason : bookmarkedSeason;
+    const epNum = episode
+      ? episode.episodeNumber
+      : isSeries
+      ? (bookmarkedEpisode > 0 ? bookmarkedEpisode : 1)
+      : 1;
+
     let chosenStream = stream;
-    const epNum = episode ? episode.episodeNumber : (savedProgress?.episode || 1);
     if (!chosenStream) {
-      const startTime = hasProgress ? savedProgress.currentTime : undefined;
-      const resolved = await streamResolver.resolveStreams(media, settings, selectedSeason, epNum, startTime);
+      const resolved = await streamResolver.resolveStreams(
+        media,
+        settings,
+        seasonToPlay,
+        epNum
+      );
       chosenStream = resolved[0];
     }
-    openPlayer(media, episode || null, chosenStream, hasProgress ? savedProgress.currentTime : null);
+
+    const activeEpObj: Episode | null = episode
+      ? episode
+      : isSeries
+      ? episodes.find((e) => e.episodeNumber === epNum) || {
+          episodeNumber: epNum,
+          name: `Episode ${epNum}`,
+          overview: '',
+          stillPath: media.backdropPath || media.posterPath,
+          airDate: '',
+        }
+      : null;
+
+    openPlayer(media, activeEpObj, chosenStream, null, seasonToPlay);
   };
 
   if (loading) {
@@ -183,14 +236,27 @@ export const TitleDetailPage: React.FC = () => {
         <div className="relative z-10 max-w-3xl space-y-3.5">
           {/* Metadata Badges */}
           <div className="flex flex-wrap items-center gap-2 text-xs font-semibold">
-            <span className="flex items-center gap-1 text-amber-400 bg-black/60 border border-white/10 px-2 py-0.5 rounded-full font-bold text-[11px]">
-              <Star className="w-3 h-3 fill-current" />
-              {media.voteAverage}
-            </span>
+            {(!comingSoon || media.voteAverage > 0) && (
+              <span className="flex items-center gap-1 text-amber-400 bg-black/60 border border-white/10 px-2 py-0.5 rounded-full font-bold text-[11px]">
+                <Star className="w-3 h-3 fill-current" />
+                {media.voteAverage}
+              </span>
+            )}
 
             <span className="font-mono text-zinc-300 bg-black/60 border border-white/10 px-2 py-0.5 rounded-full text-[11px]">
-              {media.releaseDate ? media.releaseDate.slice(0, 4) : '2026'}
+              {comingSoon
+                ? formatReleaseDateLabel(media.releaseDate)
+                : media.releaseDate
+                ? media.releaseDate.slice(0, 4)
+                : '2026'}
             </span>
+
+            {comingSoon && (
+              <span className="px-2.5 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-400/40 text-[10px] font-bold uppercase tracking-wider flex items-center gap-1">
+                <Calendar className="w-3 h-3" />
+                {getComingSoonPillLabel(media)}
+              </span>
+            )}
 
             <span className="px-2 py-0.5 rounded-full bg-red-600/20 text-red-400 border border-red-500/30 text-[10px] font-bold">
               {media.mediaType === 'movie' ? 'MOVIE' : `${seasonsCount} SEASONS`}
@@ -224,15 +290,27 @@ export const TitleDetailPage: React.FC = () => {
 
           {/* Action Buttons */}
           <div className="flex flex-wrap items-center gap-3 pt-1">
-            <button
-              onClick={() => handlePlayNow()}
-              className="btn-cinema-red text-white font-bold text-xs sm:text-sm px-6 py-2.5 rounded-full flex items-center gap-2 shadow-xl shadow-red-950/60 hover:scale-105 transition transform cursor-pointer"
-            >
-              <Play className="w-4 h-4 fill-current ml-0.5" />
-              {hasProgress
-                ? `Resume (${Math.round((savedProgress.currentTime / savedProgress.duration) * 100)}%)`
-                : 'Watch Now'}
-            </button>
+            {comingSoon ? (
+              <button
+                type="button"
+                disabled
+                className="px-6 py-2.5 rounded-full bg-zinc-900/90 border border-amber-500/40 text-amber-300 font-bold text-xs sm:text-sm flex items-center gap-2 cursor-not-allowed opacity-90 shadow-lg"
+                title="This title has not been released yet"
+              >
+                <Calendar className="w-4 h-4" />
+                <span>{getComingSoonLabel(media)}</span>
+              </button>
+            ) : (
+              <button
+                onClick={() => handlePlayNow()}
+                className="btn-cinema-red text-white font-bold text-xs sm:text-sm px-6 py-2.5 rounded-full flex items-center gap-2 shadow-xl shadow-red-950/60 hover:scale-105 transition transform cursor-pointer"
+              >
+                <Play className="w-4 h-4 fill-current ml-0.5" />
+                {media.mediaType !== 'movie' && bookmarkedEpisode > 0
+                  ? `Watch S${bookmarkedSeason}:E${bookmarkedEpisode}`
+                  : 'Watch Now'}
+              </button>
+            )}
 
             {trailerId && (
               <button
@@ -271,29 +349,6 @@ export const TitleDetailPage: React.FC = () => {
               </span>
             )}
           </div>
-
-          {/* Movie Watched Progress Indicator */}
-          {media.mediaType === 'movie' && hasProgress && (
-            <div className="w-full max-w-sm pt-2 space-y-1.5 animate-fade-in">
-              <div className="flex items-center justify-between text-xs text-zinc-400 font-mono">
-                <span className="flex items-center gap-1.5 text-zinc-300">
-                  <Clock className="w-3.5 h-3.5 text-red-500" />
-                  Resume Watch Progress
-                </span>
-                <span className="text-red-400 font-bold">
-                  {Math.round((savedProgress.currentTime / savedProgress.duration) * 100)}%
-                </span>
-              </div>
-              <div className="h-2 w-full bg-zinc-800/90 rounded-full overflow-hidden border border-white/10 shadow-inner">
-                <div
-                  className="h-full bg-gradient-to-r from-red-600 to-red-500 rounded-full shadow-[0_0_10px_rgba(229,9,20,0.8)] transition-all duration-300"
-                  style={{
-                    width: `${Math.min(100, Math.round((savedProgress.currentTime / savedProgress.duration) * 100))}%`,
-                  }}
-                />
-              </div>
-            </div>
-          )}
         </div>
       </div>
 
@@ -325,17 +380,27 @@ export const TitleDetailPage: React.FC = () => {
             ) : (
               <div className="space-y-2.5">
                 {episodes.map((ep) => {
-                  const epProgress = getProgress(media.id, undefined, ep.episodeNumber);
-                  const epProgressPct =
-                    epProgress && epProgress.duration > 0
-                      ? Math.min(100, Math.round((epProgress.currentTime / epProgress.duration) * 100))
-                      : 0;
+                  const epUpcoming = comingSoon || isUnreleasedDate(ep.airDate);
+                  const isBookmarkedEp =
+                    !epUpcoming &&
+                    bookmarkedEpisode > 0 &&
+                    bookmarkedSeason === selectedSeason &&
+                    ep.episodeNumber === bookmarkedEpisode;
 
                   return (
                     <div
+                      id={`episode-card-${ep.episodeNumber}`}
                       key={ep.episodeNumber}
-                      onClick={() => handlePlayNow(ep)}
-                      className="group p-3 rounded-xl bg-zinc-900/40 hover:bg-zinc-900/90 border border-white/5 hover:border-red-600/40 transition flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 cursor-pointer"
+                      onClick={() => {
+                        if (!epUpcoming) handlePlayNow(ep);
+                      }}
+                      className={`group p-3 rounded-xl border transition flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 ${
+                        epUpcoming
+                          ? 'bg-zinc-900/25 border-white/5 opacity-75 cursor-not-allowed'
+                          : isBookmarkedEp
+                          ? 'bg-red-950/20 hover:bg-red-950/30 border-red-500/60 shadow-[0_0_20px_rgba(229,9,20,0.15)] cursor-pointer'
+                          : 'bg-zinc-900/40 hover:bg-zinc-900/90 border-white/5 hover:border-red-600/40 cursor-pointer'
+                      }`}
                     >
                       <div className="flex items-start gap-3.5 flex-1">
                         {/* Episode Still / Thumbnail */}
@@ -343,33 +408,39 @@ export const TitleDetailPage: React.FC = () => {
                           <img
                             src={ep.stillPath || backdrop}
                             alt={ep.name}
-                            className="w-full h-full object-cover group-hover:scale-105 transition duration-300"
+                            className={`w-full h-full object-cover transition duration-300 ${
+                              epUpcoming ? 'grayscale-[40%]' : 'group-hover:scale-105'
+                            }`}
                           />
-                          <div className="absolute inset-0 bg-black/30 group-hover:bg-black/10 flex items-center justify-center transition">
-                            <div className="p-2 rounded-full btn-cinema-red text-white opacity-0 group-hover:opacity-100 transition transform scale-75 group-hover:scale-100 shadow-lg">
-                              <Play className="w-3 h-3 fill-current ml-0.5" />
-                            </div>
-                          </div>
-                          {/* Watched Progress Bar */}
-                          {epProgressPct > 0 && (
-                            <div className="absolute bottom-0 left-0 right-0 h-1 bg-black/80">
-                              <div
-                                className="h-full bg-red-600 shadow-[0_0_6px_#ef4444]"
-                                style={{ width: `${epProgressPct}%` }}
-                              />
+                          {!epUpcoming && (
+                            <div className="absolute inset-0 bg-black/30 group-hover:bg-black/10 flex items-center justify-center transition">
+                              <div className="p-2 rounded-full btn-cinema-red text-white opacity-0 group-hover:opacity-100 transition transform scale-75 group-hover:scale-100 shadow-lg">
+                                <Play className="w-3 h-3 fill-current ml-0.5" />
+                              </div>
                             </div>
                           )}
                         </div>
 
                         {/* Episode Info */}
                         <div className="space-y-0.5">
-                          <div className="flex items-center gap-2">
+                          <div className="flex items-center gap-2 flex-wrap">
                             <span className="text-[11px] font-mono font-bold text-red-500">
                               EP {ep.episodeNumber}
                             </span>
-                            <h4 className="text-xs sm:text-sm font-bold text-white group-hover:text-red-400 transition">
+                            <h4 className={`text-xs sm:text-sm font-bold text-white transition ${!epUpcoming ? 'group-hover:text-red-400' : ''}`}>
                               {ep.name}
                             </h4>
+                            {epUpcoming && (
+                              <span className="px-2 py-0.5 rounded-full bg-amber-500/20 border border-amber-400/40 text-amber-300 text-[9px] font-bold uppercase tracking-wider flex items-center gap-1">
+                                <Calendar className="w-2.5 h-2.5" />
+                                {ep.airDate ? `Airs ${formatShortReleaseDate(ep.airDate)}` : 'Coming Soon'}
+                              </span>
+                            )}
+                            {isBookmarkedEp && (
+                              <span className="px-2 py-0.5 rounded-full bg-red-600/90 text-white text-[9px] font-bold uppercase tracking-wider">
+                                Last Watched
+                              </span>
+                            )}
                           </div>
                           <p className="text-[11px] text-zinc-400 line-clamp-2 leading-relaxed">
                             {ep.overview}
@@ -382,9 +453,11 @@ export const TitleDetailPage: React.FC = () => {
                         </div>
                       </div>
 
-                      <div className="hidden sm:flex items-center text-xs font-bold text-red-500 opacity-0 group-hover:opacity-100 transition pr-2">
-                        Play Episode →
-                      </div>
+                      {!epUpcoming && (
+                        <div className="hidden sm:flex items-center text-xs font-bold text-red-500 opacity-0 group-hover:opacity-100 transition pr-2">
+                          Play Episode →
+                        </div>
+                      )}
                     </div>
                   );
                 })}

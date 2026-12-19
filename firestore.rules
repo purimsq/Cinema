@@ -2,22 +2,67 @@ rules_version = '2';
 
 service cloud.firestore {
   match /databases/{database}/documents {
-    
-    // User profile, Watchlist, and Continue Watching history
-    match /users/{userId} {
-      // Each authenticated user has full access to their own document
-      allow read, write: if request.auth != null && request.auth.uid == userId;
-      
-      // Allow any subcollections under the user's document
-      match /{allChildren=**} {
-        allow read, write: if request.auth != null && request.auth.uid == userId;
-      }
+
+    function isSignedIn() {
+      return request.auth != null;
     }
 
-    // Default deny all other paths
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isOptionalStringOrNull(data, field, maxLen) {
+      return !(field in data)
+        || data[field] == null
+        || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isOptionalTimestamp(data, field) {
+      return !(field in data) || data[field] is timestamp;
+    }
+
+    function isValidUserPayload(data, userId) {
+      return data.keys().hasOnly([
+          'uid',
+          'email',
+          'displayName',
+          'photoURL',
+          'watchlist',
+          'watchHistory',
+          'createdAt',
+          'lastSyncedAt',
+          'updatedAt'
+        ])
+        && (!('uid' in data) || (data.uid is string && data.uid == userId))
+        && isOptionalStringOrNull(data, 'email', 320)
+        && isOptionalStringOrNull(data, 'displayName', 120)
+        && isOptionalStringOrNull(data, 'photoURL', 2048)
+        && isOptionalStringOrNull(data, 'lastSyncedAt', 64)
+        && isOptionalTimestamp(data, 'createdAt')
+        && isOptionalTimestamp(data, 'updatedAt')
+        && (!('watchlist' in data) || (data.watchlist is list && data.watchlist.size() <= 500))
+        && (!('watchHistory' in data) || (data.watchHistory is list && data.watchHistory.size() <= 100));
+    }
+
+    // User profile, Watchlist, and Continue Watching history
+    match /users/{userId} {
+      allow get: if isOwner(userId);
+      allow list: if false;
+
+      allow create: if isOwner(userId)
+        && isValidUserPayload(request.resource.data, userId);
+
+      allow update: if isOwner(userId)
+        && isValidUserPayload(request.resource.data, userId)
+        && (!('uid' in resource.data) || request.resource.data.uid == resource.data.uid)
+        && (!('createdAt' in resource.data) || request.resource.data.createdAt == resource.data.createdAt);
+
+      allow delete: if isOwner(userId);
+    }
+
+    // Default deny all other collections and subcollections
     match /{document=**} {
       allow read, write: if false;
     }
   }
 }
-

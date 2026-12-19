@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { X, Check, Sparkles } from 'lucide-react';
 import { AVATAR_PRESETS, CinemaAvatar } from '../utils/avatars';
 import { useAuthStore } from '../store/useAuthStore';
+import logoImg from '../assets/logo.png';
 
 interface AvatarPickerModalProps {
   isOpen: boolean;
@@ -14,7 +15,7 @@ export const AvatarPickerModal: React.FC<AvatarPickerModalProps> = ({ isOpen, on
 
   if (!isOpen) return null;
 
-  const currentAvatar = user?.photoURL || '/logo.png';
+  const currentAvatar = user?.photoURL || logoImg;
 
   const handleSelect = (avatar: CinemaAvatar) => {
     updateAvatar(avatar.url);

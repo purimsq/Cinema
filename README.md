@@ -1,79 +1,50 @@
-# CineSphere — Private Cinema & Streaming Hub
+# Cinema — Streaming Hub (Web & Electron Desktop)
 
-A modern, ultra-responsive cinema web and desktop application designed for private, ad-free streaming of movies, anime, and TV series with friends.
-
----
-
-## ✨ Features
-
-- **🎬 1,000,000+ Titles via TMDB:** Instant search, trending movies, popular anime, and TV shows with official artwork and descriptions.
-- **⚡ Ad-Free High-Speed Streams:** Connects with Debrid APIs (Torbox or Real-Debrid) for direct HTTPS cached streams in 4K UHD and 1080p without malware, pop-ups, or iframes.
-- **🎮 Custom 4K/HDR Video Player:**
-  - Auto-hiding cinema HUD
-  - Source & quality switcher (4K, 1080p, 720p)
-  - Speed selector (0.5x – 2x)
-  - Subtitles toggle
-  - Volume memory & scrub timeline
-  - Keyboard shortcuts (`Space`, `F`, `M`, `←`/`→`, `↑`/`↓`, `/`)
-- **⏱️ "Continue Watching" & Memory:** Remembers exactly where you left off across sessions, with progress indicators and resume prompts.
-- **📑 Personal Watchlist:** Save your favorites with one click.
-- **🌐 Deploy Anywhere:**
-  - **Web:** 100% Vercel ready (SPA routing with zero configuration).
-  - **Desktop:** Ready for Tauri 2.0 compilation to a lightweight native `.exe` or Mac app.
+A cross-platform movie, anime, and TV series streaming application built with React, TypeScript, Vite, Firebase, and Electron.
 
 ---
 
-## 🚀 Quick Start
+## Features
 
-### 1. Run in Development Mode
+- **TMDB Catalog:** Trending titles, top-rated movies & series, network filters, genre browsing, live search, cast/recommendations, and official YouTube trailers.
+- **Embed Servers:** Streams via **Server 1 (VidLink HD)** and **Server 2 (VidSrc Pro)** with Electron network-level popup and ad-domain blocking.
+- **Cloud Accounts & Sync:** Sign up / Sign in with email OTP verification, password recovery, and Firestore cloud sync for Watchlist (`My List`) and `Continue Watching` progress.
+- **Web & Windows Desktop:** Deployable to Vercel (web + `/api/send-otp`, `/api/send-welcome`) and packageable into a Windows NSIS installer via `electron-builder`.
+
+---
+
+## Quick Start
+
+### Web + Electron Development
 ```bash
 npm install
 npm run dev
 ```
-Open [http://localhost:5173](http://localhost:5173) in your browser.
 
-### 2. Deploy to Vercel (Free for you & friends)
-1. Push this folder to your GitHub repository.
-2. Go to [vercel.com](https://vercel.com) -> **Add New Project**.
-3. Import your GitHub repository (Vite is auto-detected).
-4. Click **Deploy**!
-
----
-
-## 🔑 Configuration & Keys (Settings Modal)
-
-Click the **Settings ⚙️** icon in the navbar:
-
-1. **TMDB API Key (Free):**
-   - Create a free account at [themoviedb.org](https://www.themoviedb.org/signup) and grab your API key under Settings > API.
-   - Paste it into CineSphere to unlock live search across the entire global movie database.
-2. **Debrid Stream Provider (Torbox / Real-Debrid):**
-   - **Torbox (Recommended for groups):** Explicitly supports simultaneous streaming across multiple IP addresses without account bans.
-   - **Real-Debrid:** Largest global cache of 4K remuxes.
-
----
-
-## 🖥️ Building as a Desktop App (Tauri 2.0)
-
-To compile into a native Windows `.exe`:
+### Web Only (Vite)
 ```bash
-npm install -D @tauri-apps/cli
-npx tauri init
-npm run tauri build
+npm run dev:vite
 ```
-The resulting executable is only ~15MB and uses native hardware acceleration for 4K playback.
+
+### Build & Package Windows Installer
+```bash
+npm run dist:win
+```
 
 ---
 
-## ⌨️ Keyboard Shortcuts Cheat Sheet
+## Configuration
+
+- **Environment Variables (`.env`):** Copy `.env.example` to `.env` and configure Firebase Web keys plus `GMAIL_USER` / `GMAIL_PASS` for SMTP emails.
+- **In-App Settings:** Configure an optional custom TMDB API key, toggle Auto-Play Next Episode, or clear Watchlist / History.
+
+---
+
+## Keyboard Shortcuts
 
 | Key | Action |
 | :--- | :--- |
-| `/` | Open Instant Search Modal |
-| `Space` or `K` | Play / Pause Video |
-| `←` / `→` | Rewind / Fast-forward 10 seconds |
-| `↑` / `↓` | Volume Up / Down 10% |
-| `F` | Toggle Fullscreen |
-| `M` | Toggle Mute |
-| `Esc` | Close Player / Modals |
+| `/` | Open Search |
+| `F` | Toggle Fullscreen (in player) |
+| `Esc` | Close Player / Modals / Drawers |
 

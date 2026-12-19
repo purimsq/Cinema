@@ -211,10 +211,10 @@ export function generateWelcomeEmailHtml(name: string, email: string): string {
 
               <div style="margin-bottom: 28px;">
                 <div style="font-size: 16px; font-weight: 700; color: #ffffff; margin-bottom: 6px;">
-                  2. 4K Ultra-HD & TorBox Debrid Integration
+                  2. 4K Ultra-HD &amp; Adaptive Streaming
                 </div>
                 <div style="font-size: 14px; line-height: 1.6; color: #a1a1aa;">
-                  Connect your TorBox API key in settings to unlock high-speed torrent-cached streams with zero buffering, multi-audio tracks, and crisp 1080p / 4K resolution.
+                  Stream movies, anime, and TV series seamlessly across VidLink HD and VidSrc Pro with crisp 1080p / 4K resolution.
                 </div>
               </div>
 

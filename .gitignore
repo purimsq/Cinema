@@ -9,11 +9,15 @@ lerna-debug.log*
 
 node_modules
 dist
+dist-electron
 dist-ssr
 *.local
 .env
 .env.*
 !.env.example
+serviceAccountKey.json
+*-firebase-adminsdk-*.json
+scripts/preview-broadcast.html
 
 # Editor directories and files
 .vscode/*
