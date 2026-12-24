@@ -14,10 +14,68 @@ import { DirectoryProfile, FriendSuggestion, FriendshipRecord } from '../types/s
 
 export type InboxTab = 'inbox' | 'friends';
 
+const SOCIAL_CACHE_PREFIX = 'cinema_social_cache_v1_';
+
+function socialCacheKey(uid: string): string {
+  return `${SOCIAL_CACHE_PREFIX}${uid}`;
+}
+
+function getCachedActiveUid(): string | null {
+  try {
+    const raw = localStorage.getItem('cinema_auth_user');
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      return typeof parsed?.uid === 'string' ? parsed.uid : null;
+    }
+  } catch {
+    // Ignore storage read errors
+  }
+  return null;
+}
+
+interface SocialCachePayload {
+  friendships: FriendshipRecord[];
+  suggestions: FriendSuggestion[];
+  liveProfiles: Record<string, DirectoryProfile>;
+}
+
+function readSocialCache(uid: string | null): SocialCachePayload {
+  if (!uid) {
+    return { friendships: [], suggestions: [], liveProfiles: {} };
+  }
+  try {
+    const raw = localStorage.getItem(socialCacheKey(uid));
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<SocialCachePayload>;
+      return {
+        friendships: Array.isArray(parsed.friendships) ? parsed.friendships : [],
+        suggestions: Array.isArray(parsed.suggestions) ? parsed.suggestions : [],
+        liveProfiles:
+          parsed.liveProfiles && typeof parsed.liveProfiles === 'object'
+            ? parsed.liveProfiles
+            : {},
+      };
+    }
+  } catch {
+    // Ignore malformed cache
+  }
+  return { friendships: [], suggestions: [], liveProfiles: {} };
+}
+
+function writeSocialCache(uid: string | null | undefined, payload: SocialCachePayload) {
+  if (!uid) return;
+  try {
+    localStorage.setItem(socialCacheKey(uid), JSON.stringify(payload));
+  } catch {
+    // Ignore quota errors
+  }
+}
+
 interface SocialStore {
   friendships: FriendshipRecord[];
   suggestions: FriendSuggestion[];
   liveProfiles: Record<string, DirectoryProfile>;
+  cachedUid: string | null;
   isDrawerOpen: boolean;
   activeTab: InboxTab;
   listeningUid: string | null;
@@ -25,16 +83,22 @@ interface SocialStore {
   openDrawer: (tab?: InboxTab) => void;
   closeDrawer: () => void;
   setActiveTab: (tab: InboxTab) => void;
-  clearSocialState: () => void;
+  hydrateForUser: (uid?: string | null) => void;
+  clearSocialState: (clearUid?: string | null) => void;
   setData: (
-    patch: Partial<Pick<SocialStore, 'friendships' | 'suggestions' | 'liveProfiles'>>
+    patch: Partial<Pick<SocialStore, 'friendships' | 'suggestions' | 'liveProfiles'>>,
+    uidOverride?: string | null
   ) => void;
 }
 
-export const useSocialStore = create<SocialStore>((set) => ({
-  friendships: [],
-  suggestions: [],
-  liveProfiles: {},
+const initialUid = getCachedActiveUid();
+const initialCache = readSocialCache(initialUid);
+
+export const useSocialStore = create<SocialStore>((set, get) => ({
+  friendships: initialCache.friendships,
+  suggestions: initialCache.suggestions,
+  liveProfiles: initialCache.liveProfiles,
+  cachedUid: initialUid,
   isDrawerOpen: false,
   activeTab: 'inbox',
   listeningUid: null,
@@ -42,15 +106,52 @@ export const useSocialStore = create<SocialStore>((set) => ({
   openDrawer: (tab = 'inbox') => set({ isDrawerOpen: true, activeTab: tab }),
   closeDrawer: () => set({ isDrawerOpen: false }),
   setActiveTab: (activeTab) => set({ activeTab }),
-  clearSocialState: () =>
+
+  hydrateForUser: (uid) => {
+    if (!uid) return;
+    if (get().cachedUid === uid) return;
+    const snap = readSocialCache(uid);
+    set({
+      cachedUid: uid,
+      friendships: snap.friendships,
+      suggestions: snap.suggestions,
+      liveProfiles: snap.liveProfiles,
+    });
+  },
+
+  clearSocialState: (clearUid) => {
+    const targetUid = clearUid || get().cachedUid || get().listeningUid;
+    if (targetUid) {
+      try {
+        localStorage.removeItem(socialCacheKey(targetUid));
+      } catch {
+        // Ignore storage error
+      }
+    }
     set({
       friendships: [],
       suggestions: [],
       liveProfiles: {},
+      cachedUid: null,
       isDrawerOpen: false,
       listeningUid: null,
+    });
+  },
+
+  setData: (patch, uidOverride) =>
+    set((state) => {
+      const next: SocialCachePayload = {
+        friendships: patch.friendships ?? state.friendships,
+        suggestions: patch.suggestions ?? state.suggestions,
+        liveProfiles: patch.liveProfiles ?? state.liveProfiles,
+      };
+      const targetUid = uidOverride || state.listeningUid || state.cachedUid || getCachedActiveUid();
+      writeSocialCache(targetUid, next);
+      return {
+        ...next,
+        cachedUid: targetUid || state.cachedUid,
+      };
     }),
-  setData: (patch) => set((state) => ({ ...state, ...patch })),
 }));
 
 let unsubFriendships: (() => void) | null = null;
@@ -84,12 +185,12 @@ function syncFriendProfileListeners(records: FriendshipRecord[], selfUid: string
         if (!snap.exists()) return;
         const data = snap.data() as DirectoryProfile;
         if (!data?.uid) return;
-        useSocialStore.setState((state) => ({
-          liveProfiles: {
-            ...state.liveProfiles,
-            [data.uid]: data,
-          },
-        }));
+        const state = useSocialStore.getState();
+        const nextProfiles = {
+          ...state.liveProfiles,
+          [data.uid]: data,
+        };
+        state.setData({ liveProfiles: nextProfiles }, selfUid);
       },
       () => {
         // Ignore transient offline/permission notices
@@ -161,7 +262,10 @@ function teardownListenersOnly() {
 }
 
 export function startSocialListeners(uid: string) {
-  if (!uid || !auth.currentUser || auth.currentUser.uid !== uid) return;
+  if (!uid) return;
+  useSocialStore.getState().hydrateForUser(uid);
+
+  if (!auth.currentUser || auth.currentUser.uid !== uid) return;
   if (useSocialStore.getState().listeningUid === uid && unsubFriendships && unsubSuggestions) {
     return;
   }
@@ -178,12 +282,11 @@ export function startSocialListeners(uid: string) {
     fQuery,
     (snap) => {
       const records = mapFriendshipsDocs(snap.docs, uid);
-      useSocialStore.getState().setData({ friendships: records });
+      useSocialStore.getState().setData({ friendships: records }, uid);
       syncFriendProfileListeners(records, uid);
     },
     (err) => {
       console.warn('[Social] Friendships listener notice:', err?.code || err);
-      // Allow future startSocialListeners/refreshSocialData calls to recover cleanly
       useSocialStore.setState({ listeningUid: null });
     }
   );
@@ -197,7 +300,7 @@ export function startSocialListeners(uid: string) {
     sQuery,
     (snap) => {
       const items = mapSuggestionsDocs(snap.docs, uid);
-      useSocialStore.getState().setData({ suggestions: items });
+      useSocialStore.getState().setData({ suggestions: items }, uid);
     },
     (err) => {
       console.warn('[Social] Suggestions listener notice:', err?.code || err);
@@ -207,13 +310,15 @@ export function startSocialListeners(uid: string) {
 }
 
 /**
- * Ensures listeners are active and performs a quick fresh read (recovers seamlessly
- * after OS sleep, temporary network drops, or delayed auth restoration).
+ * Ensures listeners are active and performs a fresh Firestore sync
+ * (keeping localStorage cache and all devices aligned).
  */
 export async function refreshSocialData(uid?: string | null) {
   const targetUid = uid || auth.currentUser?.uid;
-  if (!targetUid || !auth.currentUser || auth.currentUser.uid !== targetUid) return;
+  if (!targetUid) return;
+  useSocialStore.getState().hydrateForUser(targetUid);
 
+  if (!auth.currentUser || auth.currentUser.uid !== targetUid) return;
   startSocialListeners(targetUid);
 
   try {
@@ -227,14 +332,14 @@ export async function refreshSocialData(uid?: string | null) {
     ]);
     const records = mapFriendshipsDocs(fSnap.docs, targetUid);
     const items = mapSuggestionsDocs(sSnap.docs, targetUid);
-    useSocialStore.getState().setData({ friendships: records, suggestions: items });
+    useSocialStore.getState().setData({ friendships: records, suggestions: items }, targetUid);
     syncFriendProfileListeners(records, targetUid);
   } catch {
-    // Ignore transient network errors; onSnapshot remains primary
+    // Ignore transient network errors; cached localStorage state remains intact and onSnapshot will sync
   }
 }
 
-export function stopSocialListeners() {
+export function stopSocialListeners(clearUid?: string | null) {
   teardownListenersOnly();
-  useSocialStore.getState().clearSocialState();
+  useSocialStore.getState().clearSocialState(clearUid);
 }

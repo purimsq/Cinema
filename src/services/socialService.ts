@@ -20,6 +20,7 @@ import {
 import { toPortableAvatarUrl } from '../utils/avatars';
 import { getImageUrl } from './tmdb';
 import { otpService } from './otpService';
+import { useSocialStore } from '../store/useSocialStore';
 
 export function pairDocId(uidA: string, uidB: string): string {
   return uidA < uidB ? `${uidA}_${uidB}` : `${uidB}_${uidA}`;
@@ -272,6 +273,12 @@ export const socialService = {
       status: 'accepted',
       updatedAt: serverTimestamp(),
     });
+    const st = useSocialStore.getState();
+    st.setData({
+      friendships: st.friendships.map((f) =>
+        f.id === pairId ? { ...f, status: 'accepted', removedByUid: null } : f
+      ),
+    });
     if (notify?.requesterEmail) {
       otpService
         .sendFriendStatusEmail({
@@ -289,6 +296,10 @@ export const socialService = {
     notify?: { requesterEmail?: string; requesterName?: string; responderName?: string }
   ): Promise<void> {
     await deleteDoc(doc(db, 'friendships', pairId));
+    const st = useSocialStore.getState();
+    st.setData({
+      friendships: st.friendships.filter((f) => f.id !== pairId),
+    });
     if (notify?.requesterEmail) {
       otpService
         .sendFriendStatusEmail({
@@ -309,6 +320,12 @@ export const socialService = {
           removedByUid,
           updatedAt: serverTimestamp(),
         });
+        const st = useSocialStore.getState();
+        st.setData({
+          friendships: st.friendships.map((f) =>
+            f.id === pairId ? { ...f, status: 'removed', removedByUid } : f
+          ),
+        });
         return;
       } catch (err: any) {
         // Fallback to delete if older Firestore rules are temporarily still active
@@ -316,6 +333,10 @@ export const socialService = {
       }
     }
     await deleteDoc(doc(db, 'friendships', pairId));
+    const st = useSocialStore.getState();
+    st.setData({
+      friendships: st.friendships.filter((f) => f.id !== pairId),
+    });
   },
 
   /**
@@ -383,6 +404,12 @@ export const socialService = {
   },
 
   async markSuggestionSeen(suggestionId: string): Promise<void> {
+    const st = useSocialStore.getState();
+    st.setData({
+      suggestions: st.suggestions.map((s) =>
+        s.id === suggestionId ? { ...s, seen: true } : s
+      ),
+    });
     try {
       await updateDoc(doc(db, 'suggestions', suggestionId), { seen: true });
     } catch {
@@ -391,11 +418,32 @@ export const socialService = {
   },
 
   async markAllSeen(suggestionIds: string[]): Promise<void> {
-    await Promise.all(suggestionIds.map((id) => this.markSuggestionSeen(id)));
+    if (suggestionIds.length === 0) return;
+    const idSet = new Set(suggestionIds);
+    const st = useSocialStore.getState();
+    st.setData({
+      suggestions: st.suggestions.map((s) =>
+        idSet.has(s.id) ? { ...s, seen: true } : s
+      ),
+    });
+    await Promise.all(
+      suggestionIds.map(async (id) => {
+        try {
+          await updateDoc(doc(db, 'suggestions', id), { seen: true });
+        } catch {
+          // Ignore transient permission/network errors on mark-read
+        }
+      })
+    );
   },
 
   async dismissSuggestions(suggestionIds: string[]): Promise<void> {
     await Promise.all(suggestionIds.map((id) => deleteDoc(doc(db, 'suggestions', id))));
+    const idSet = new Set(suggestionIds);
+    const st = useSocialStore.getState();
+    st.setData({
+      suggestions: st.suggestions.filter((s) => !idSet.has(s.id)),
+    });
   },
 };
 

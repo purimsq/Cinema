@@ -11,7 +11,7 @@ import { accountService } from '../services/accountService';
 import { socialService } from '../services/socialService';
 import { resolveAvatarUrl, toPortableAvatarUrl } from '../utils/avatars';
 import { useCinemaStore } from './useCinemaStore';
-import { startSocialListeners, stopSocialListeners } from './useSocialStore';
+import { startSocialListeners, stopSocialListeners, useSocialStore } from './useSocialStore';
 
 export interface CinemaUser {
   uid: string;
@@ -149,6 +149,9 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
       try {
         localStorage.setItem(LOCAL_USER_KEY, JSON.stringify(user));
       } catch (e) {}
+      try {
+        useSocialStore.getState().hydrateForUser(user.uid);
+      } catch (e) {}
     } else {
       localStorage.removeItem(LOCAL_USER_KEY);
     }
@@ -209,6 +212,7 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
     }),
 
   signOut: async () => {
+    const prevUid = get().user?.uid;
     try {
       await firebaseSignOut(auth);
     } catch (e) {
@@ -223,7 +227,7 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
         useCinemaStore.getState().clearUserData();
       } catch (e) {}
       try {
-        stopSocialListeners();
+        stopSocialListeners(prevUid);
       } catch (e) {}
       set({
         user: null,

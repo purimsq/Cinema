@@ -8,7 +8,7 @@ import {
 import { CinemaUser } from '../store/useAuthStore';
 import { cloudSync } from './cloudSync';
 import { useCinemaStore } from '../store/useCinemaStore';
-import { DEFAULT_AVATAR_URL, getRandomAvatar } from '../utils/avatars';
+import { DEFAULT_AVATAR_URL, getRandomAvatar, resolveAvatarUrl, toPortableAvatarUrl } from '../utils/avatars';
 import { otpService } from './otpService';
 
 export interface StoredAccount {
@@ -137,7 +137,9 @@ export const accountService = {
     const cleanEmail = email.trim().toLowerCase();
     const cleanName = displayName?.trim() || cleanEmail.split('@')[0] || 'Cinema Member';
     const now = new Date().toISOString();
-    const assignedAvatar = getRandomAvatar().url;
+    const rawAssigned = getRandomAvatar().url;
+    const assignedAvatar = resolveAvatarUrl(rawAssigned);
+    const portableAvatar = toPortableAvatarUrl(rawAssigned) || assignedAvatar;
 
     let uid = 'usr_' + Date.now().toString(36) + Math.random().toString(36).substring(2, 7);
 
@@ -148,7 +150,7 @@ export const accountService = {
       try {
         await updateProfile(credential.user, {
           displayName: cleanName,
-          photoURL: assignedAvatar,
+          photoURL: portableAvatar,
         });
       } catch (e) {}
     } catch (fbErr: any) {
@@ -212,7 +214,7 @@ export const accountService = {
       const fbUser = userCredential.user;
       const registry = getAccountsRegistry();
       const stored = registry[cleanEmail];
-      const photoURL = fbUser.photoURL || stored?.photoURL || DEFAULT_AVATAR_URL;
+      const photoURL = resolveAvatarUrl(fbUser.photoURL || stored?.photoURL || DEFAULT_AVATAR_URL);
 
       const cinemaUser: CinemaUser = {
         uid: fbUser.uid,
@@ -245,7 +247,7 @@ export const accountService = {
             uid: stored.uid,
             email: stored.email,
             displayName: stored.displayName,
-            photoURL: stored.photoURL || DEFAULT_AVATAR_URL,
+            photoURL: resolveAvatarUrl(stored.photoURL || DEFAULT_AVATAR_URL),
             lastLoginAt: now,
           };
           cloudSync.syncOnLogin(stored.uid, cinemaUser).catch((e) => {
