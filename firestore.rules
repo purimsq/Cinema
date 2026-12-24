@@ -137,12 +137,48 @@ service cloud.firestore {
 
       allow update: if isSignedIn()
         && request.auth.uid in resource.data.users
-        && request.auth.uid == resource.data.recipientUid
-        && resource.data.status == 'pending'
-        && request.resource.data.status == 'accepted'
         && request.resource.data.users == resource.data.users
-        && request.resource.data.requesterUid == resource.data.requesterUid
-        && request.resource.data.recipientUid == resource.data.recipientUid;
+        && pairId == pairDocId(request.resource.data.requesterUid, request.resource.data.recipientUid)
+        && (
+          // 1. Recipient accepts an incoming friend request
+          (
+            resource.data.status == 'pending'
+            && request.auth.uid == resource.data.recipientUid
+            && request.resource.data.status == 'accepted'
+            && request.resource.data.requesterUid == resource.data.requesterUid
+            && request.resource.data.recipientUid == resource.data.recipientUid
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt'])
+          )
+          ||
+          // 2. Either friend removes an accepted friendship (records removedByUid for UI notice)
+          (
+            resource.data.status == 'accepted'
+            && request.resource.data.status == 'removed'
+            && request.resource.data.removedByUid == request.auth.uid
+            && request.resource.data.requesterUid == resource.data.requesterUid
+            && request.resource.data.recipientUid == resource.data.recipientUid
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'removedByUid', 'updatedAt'])
+          )
+          ||
+          // 3. Either user sends a fresh request after a previous removal
+          (
+            resource.data.status == 'removed'
+            && request.resource.data.status == 'pending'
+            && request.resource.data.requesterUid == request.auth.uid
+            && request.resource.data.recipientUid != request.auth.uid
+            && request.resource.data.requesterUid in resource.data.users
+            && request.resource.data.recipientUid in resource.data.users
+            && request.resource.data.removedByUid == null
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'requesterUid',
+              'recipientUid',
+              'status',
+              'removedByUid',
+              'profiles',
+              'updatedAt'
+            ])
+          )
+        );
 
       allow delete: if isSignedIn() && request.auth.uid in resource.data.users;
     }

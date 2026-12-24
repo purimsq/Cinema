@@ -132,7 +132,7 @@ export const socialService = {
   async sendFriendRequestByEmail(
     currentUser: DirectoryProfile,
     targetEmailRaw: string
-  ): Promise<{ autoAccepted: boolean; targetName: string }> {
+  ): Promise<{ autoAccepted: boolean; removedBefore: boolean; targetName: string }> {
     const cleanEmail = targetEmailRaw.trim().toLowerCase();
     if (!cleanEmail || !cleanEmail.includes('@')) {
       throw new Error('Enter a valid email address.');
@@ -155,6 +155,21 @@ export const socialService = {
     const pairId = pairDocId(currentUser.uid, target.uid);
     const pairRef = doc(db, 'friendships', pairId);
     const existingSnap = await getDoc(pairRef);
+
+    const freshProfiles = {
+      [currentUser.uid]: {
+        uid: currentUser.uid,
+        email: (currentUser.email || '').toLowerCase(),
+        displayName: (currentUser.displayName || 'Cinema Member').slice(0, 120),
+        photoURL: sanitizePhotoUrl(currentUser.photoURL),
+      },
+      [target.uid]: {
+        uid: target.uid,
+        email: target.email,
+        displayName: (target.displayName || target.email.split('@')[0]).slice(0, 120),
+        photoURL: sanitizePhotoUrl(target.photoURL),
+      },
+    };
 
     if (existingSnap.exists()) {
       const existing = existingSnap.data() as any;
@@ -182,6 +197,35 @@ export const socialService = {
         }
         return {
           autoAccepted: true,
+          removedBefore: false,
+          targetName: target.displayName || target.email,
+        };
+      }
+      if (existing.status === 'removed') {
+        const removedByOther = Boolean(
+          existing.removedByUid && existing.removedByUid !== currentUser.uid
+        );
+        await updateDoc(pairRef, {
+          requesterUid: currentUser.uid,
+          recipientUid: target.uid,
+          status: 'pending',
+          removedByUid: null,
+          profiles: freshProfiles,
+          updatedAt: serverTimestamp(),
+        });
+        if (target.email) {
+          otpService
+            .sendFriendStatusEmail({
+              toEmail: target.email,
+              requesterName: target.displayName || '',
+              responderName: currentUser.displayName || currentUser.email || 'A Cinema member',
+              status: 'requested',
+            })
+            .catch(() => {});
+        }
+        return {
+          autoAccepted: false,
+          removedBefore: removedByOther,
           targetName: target.displayName || target.email,
         };
       }
@@ -197,20 +241,7 @@ export const socialService = {
       requesterUid: currentUser.uid,
       recipientUid: target.uid,
       status: 'pending',
-      profiles: {
-        [currentUser.uid]: {
-          uid: currentUser.uid,
-          email: (currentUser.email || '').toLowerCase(),
-          displayName: (currentUser.displayName || 'Cinema Member').slice(0, 120),
-          photoURL: sanitizePhotoUrl(currentUser.photoURL),
-        },
-        [target.uid]: {
-          uid: target.uid,
-          email: target.email,
-          displayName: (target.displayName || target.email.split('@')[0]).slice(0, 120),
-          photoURL: sanitizePhotoUrl(target.photoURL),
-        },
-      },
+      profiles: freshProfiles,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
@@ -228,6 +259,7 @@ export const socialService = {
 
     return {
       autoAccepted: false,
+      removedBefore: false,
       targetName: target.displayName || target.email,
     };
   },
@@ -269,7 +301,20 @@ export const socialService = {
     }
   },
 
-  async removeFriendship(pairId: string): Promise<void> {
+  async removeFriendship(pairId: string, removedByUid?: string): Promise<void> {
+    if (removedByUid) {
+      try {
+        await updateDoc(doc(db, 'friendships', pairId), {
+          status: 'removed',
+          removedByUid,
+          updatedAt: serverTimestamp(),
+        });
+        return;
+      } catch (err: any) {
+        // Fallback to delete if older Firestore rules are temporarily still active
+        if (err?.code !== 'permission-denied') throw err;
+      }
+    }
     await deleteDoc(doc(db, 'friendships', pairId));
   },
 

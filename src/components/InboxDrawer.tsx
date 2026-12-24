@@ -1,10 +1,10 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
-import { X } from 'lucide-react';
+import { X, Plus, Check } from 'lucide-react';
 import { useAuthStore } from '../store/useAuthStore';
 import { useCinemaStore } from '../store/useCinemaStore';
-import { useSocialStore } from '../store/useSocialStore';
+import { useSocialStore, refreshSocialData } from '../store/useSocialStore';
 import {
   formatRelativeTime,
   groupSuggestionsByMedia,
@@ -17,7 +17,7 @@ import { getImageUrl } from '../services/tmdb';
 export const InboxDrawer: React.FC = () => {
   const navigate = useNavigate();
   const { user } = useAuthStore();
-  const { addToWatchlist, isInWatchlist } = useCinemaStore();
+  const { addToWatchlist, removeFromWatchlist, isInWatchlist } = useCinemaStore();
   const {
     friendships,
     suggestions,
@@ -31,18 +31,31 @@ export const InboxDrawer: React.FC = () => {
   const [friendEmail, setFriendEmail] = useState('');
   const [submittingFriend, setSubmittingFriend] = useState(false);
   const [busyPairId, setBusyPairId] = useState<string | null>(null);
+  const [confirmRemovePairId, setConfirmRemovePairId] = useState<string | null>(null);
+  const [confirmDismissKey, setConfirmDismissKey] = useState<string | null>(null);
+  const [busyDismissKey, setBusyDismissKey] = useState<string | null>(null);
   const [lookupMatch, setLookupMatch] = useState<DirectoryProfile | null>(null);
   const [lookingUp, setLookingUp] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   useEffect(() => {
-    if (!isDrawerOpen) return;
+    if (!isDrawerOpen) {
+      setConfirmRemovePairId(null);
+      setConfirmDismissKey(null);
+      return;
+    }
+    refreshSocialData(user?.uid);
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') closeDrawer();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isDrawerOpen, closeDrawer]);
+  }, [isDrawerOpen, closeDrawer, user?.uid]);
+
+  useEffect(() => {
+    setConfirmRemovePairId(null);
+    setConfirmDismissKey(null);
+  }, [activeTab]);
 
   const incomingRequests = useMemo(
     () =>
@@ -60,11 +73,28 @@ export const InboxDrawer: React.FC = () => {
     [friendships, user?.uid]
   );
 
+  const removedNotices = useMemo(
+    () =>
+      friendships.filter(
+        (f) =>
+          f.status === 'removed' &&
+          Boolean(user?.uid) &&
+          Boolean(f.removedByUid) &&
+          f.removedByUid !== user?.uid
+      ),
+    [friendships, user?.uid]
+  );
+
+  const removedFriendships = useMemo(
+    () => friendships.filter((f) => f.status === 'removed'),
+    [friendships]
+  );
+
   useEffect(() => {
     const clean = friendEmail.trim().toLowerCase();
     const looksLikeEmail = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(clean);
     const alreadyKnown = friendships.some((f) => {
-      if (!user?.uid) return false;
+      if (!user?.uid || f.status === 'removed') return false;
       const otherUid = f.users.find((id) => id !== user.uid) || '';
       const email = (liveProfiles[otherUid]?.email || f.profiles?.[otherUid]?.email || '').toLowerCase();
       return email === clean;
@@ -145,22 +175,42 @@ export const InboxDrawer: React.FC = () => {
     navigate(`/title/${group.media.mediaType || 'movie'}/${group.media.id}`);
   };
 
-  const handleSaveGroupToWatchlist = (group: GroupedSuggestion) => {
-    addToWatchlist({
-      id: group.media.id,
-      tmdbId: group.media.id,
-      title: group.media.title,
-      overview: '',
-      posterPath: getImageUrl(group.media.posterPath, 'w500'),
-      backdropPath: group.media.backdropPath ? getImageUrl(group.media.backdropPath, 'original') : '',
-      mediaType: group.media.mediaType,
-      releaseDate: group.media.releaseDate || '',
-      voteAverage: group.media.voteAverage || 0,
-      genres: [],
-    });
+  const handleToggleGroupWatchlist = (group: GroupedSuggestion) => {
+    if (isInWatchlist(group.media.id)) {
+      removeFromWatchlist(group.media.id);
+    } else {
+      addToWatchlist({
+        id: group.media.id,
+        tmdbId: group.media.id,
+        title: group.media.title,
+        overview: '',
+        posterPath: getImageUrl(group.media.posterPath, 'w500'),
+        backdropPath: group.media.backdropPath ? getImageUrl(group.media.backdropPath, 'original') : '',
+        mediaType: group.media.mediaType,
+        releaseDate: group.media.releaseDate || '',
+        voteAverage: group.media.voteAverage || 0,
+        genres: [],
+      });
+    }
     const groupUnseen = group.senders.filter((s) => !s.seen).map((s) => s.suggestionId);
     if (groupUnseen.length > 0) {
       socialService.markAllSeen(groupUnseen);
+    }
+  };
+
+  const handleConfirmDismiss = async (key: string, action: () => Promise<void>) => {
+    setBusyDismissKey(key);
+    setFeedback(null);
+    try {
+      await action();
+      setConfirmDismissKey(null);
+    } catch (err: any) {
+      setFeedback({
+        type: 'err',
+        text: err?.message || 'Unable to dismiss item.',
+      });
+    } finally {
+      setBusyDismissKey(null);
     }
   };
 
@@ -186,6 +236,23 @@ export const InboxDrawer: React.FC = () => {
       setFeedback({
         type: 'err',
         text: err?.message || `Failed to ${action} friend request.`,
+      });
+    } finally {
+      setBusyPairId(null);
+    }
+  };
+
+  const handleConfirmRemoveFriend = async (pairId: string) => {
+    if (!user?.uid) return;
+    setBusyPairId(pairId);
+    setFeedback(null);
+    try {
+      await socialService.removeFriendship(pairId, user.uid);
+      setConfirmRemovePairId(null);
+    } catch (err: any) {
+      setFeedback({
+        type: 'err',
+        text: err?.message || 'Unable to remove friend.',
       });
     } finally {
       setBusyPairId(null);
@@ -240,6 +307,8 @@ export const InboxDrawer: React.FC = () => {
         type: 'ok',
         text: res.autoAccepted
           ? `Connected with ${res.targetName}.`
+          : res.removedBefore
+          ? `Note: ${res.targetName} previously removed you as a friend. A new friend request has been sent.`
           : `Friend request sent to ${res.targetName}.`,
       });
     } catch (err: any) {
@@ -291,9 +360,9 @@ export const InboxDrawer: React.FC = () => {
                 }`}
               >
                 Inbox
-                {(incomingRequests.length > 0 || unseenIds.length > 0) && (
+                {(incomingRequests.length + removedNotices.length + unseenIds.length > 0) && (
                   <span className="ml-1.5 px-1.5 py-0.5 rounded-full bg-red-600 text-white text-[10px] font-mono">
-                    {incomingRequests.length + unseenIds.length}
+                    {incomingRequests.length + removedNotices.length + unseenIds.length}
                   </span>
                 )}
                 {activeTab === 'inbox' && (
@@ -386,6 +455,70 @@ export const InboxDrawer: React.FC = () => {
                 );
               })}
 
+              {/* Removal Notices (tells user if a friend removed them) */}
+              {removedNotices.map((notice) => {
+                const removerUid = notice.removedByUid || notice.users.find((id) => id !== user?.uid) || '';
+                const remover = getSenderProfile(notice.profiles, removerUid);
+                return (
+                  <div key={notice.id} className="py-3.5 flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <img
+                        src={resolveAvatarUrl(remover.photoURL)}
+                        alt={remover.displayName || ''}
+                        className="w-8 h-8 rounded-full object-cover ring-1 ring-white/15 shrink-0 opacity-85"
+                      />
+                      <div className="min-w-0">
+                        <p className="text-xs font-semibold text-zinc-200 truncate">
+                          {remover.displayName || remover.email}
+                        </p>
+                        <p className="text-[11px] text-amber-300/90 truncate">
+                          Removed you from their friends list
+                        </p>
+                      </div>
+                    </div>
+                    {(() => {
+                      const dKey = `notice:${notice.id}`;
+                      const confirming = confirmDismissKey === dKey;
+                      const busy = busyDismissKey === dKey;
+                      if (confirming) {
+                        return (
+                          <div className="flex items-center gap-2 shrink-0">
+                            <span className="text-[10px] text-zinc-400">Dismiss?</span>
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() =>
+                                handleConfirmDismiss(dKey, () => socialService.removeFriendship(notice.id))
+                              }
+                              className="px-2.5 py-1 rounded-full bg-red-600 hover:bg-red-500 text-white text-[11px] font-semibold transition cursor-pointer disabled:opacity-50"
+                            >
+                              {busy ? '...' : 'Confirm'}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => setConfirmDismissKey(null)}
+                              className="px-2 py-1 text-[11px] text-zinc-400 hover:text-white transition cursor-pointer"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        );
+                      }
+                      return (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDismissKey(dKey)}
+                          className="px-2.5 py-1 rounded-full text-[11px] font-medium text-zinc-400 hover:text-white transition cursor-pointer shrink-0"
+                        >
+                          Dismiss
+                        </button>
+                      );
+                    })()}
+                  </div>
+                );
+              })}
+
               {/* Grouped Movie & Series Suggestions */}
               {groupedSuggestions.map((group) => {
                 const saved = isInWatchlist(group.media.id);
@@ -469,7 +602,7 @@ export const InboxDrawer: React.FC = () => {
                       </div>
 
                       {/* Clean Action Links */}
-                      <div className="flex items-center gap-3 pt-0.5 text-[11px]">
+                      <div className="flex flex-wrap items-center gap-3 pt-0.5 text-[11px]">
                         <button
                           type="button"
                           onClick={() => handleOpenGroupedSuggestion(group)}
@@ -479,30 +612,74 @@ export const InboxDrawer: React.FC = () => {
                         </button>
                         <button
                           type="button"
-                          onClick={() => handleSaveGroupToWatchlist(group)}
-                          disabled={saved}
-                          className={`font-semibold transition cursor-pointer ${
+                          onClick={() => handleToggleGroupWatchlist(group)}
+                          className={`inline-flex items-center gap-1.5 font-semibold transition cursor-pointer ${
                             saved
-                              ? 'text-emerald-400 cursor-default'
+                              ? 'text-emerald-400 hover:text-emerald-300'
                               : 'text-zinc-300 hover:text-white'
                           }`}
                         >
-                          {saved ? 'Saved' : 'Save'}
+                          <span
+                            className={`w-5 h-5 rounded-full border flex items-center justify-center transition ${
+                              saved
+                                ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-400'
+                                : 'border-white/25 bg-white/[0.04] text-zinc-200'
+                            }`}
+                          >
+                            {saved ? <Check className="w-2.5 h-2.5" /> : <Plus className="w-3 h-3" />}
+                          </span>
+                          <span>{saved ? 'In List' : 'My List'}</span>
                         </button>
-                        <button
-                          type="button"
-                          onClick={() => socialService.dismissSuggestions(allIds)}
-                          className="text-zinc-500 hover:text-zinc-200 transition cursor-pointer ml-auto"
-                        >
-                          Dismiss
-                        </button>
+                        {(() => {
+                          const dKey = `group:${group.key}`;
+                          const confirming = confirmDismissKey === dKey;
+                          const busy = busyDismissKey === dKey;
+                          if (confirming) {
+                            return (
+                              <div className="flex items-center gap-2 ml-auto">
+                                <span className="text-[10px] text-zinc-400">Dismiss?</span>
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() =>
+                                    handleConfirmDismiss(dKey, () =>
+                                      socialService.dismissSuggestions(allIds)
+                                    )
+                                  }
+                                  className="px-2.5 py-0.5 rounded-full bg-red-600 hover:bg-red-500 text-white text-[10px] font-semibold transition cursor-pointer disabled:opacity-50"
+                                >
+                                  {busy ? '...' : 'Confirm'}
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() => setConfirmDismissKey(null)}
+                                  className="text-zinc-400 hover:text-white transition cursor-pointer"
+                                >
+                                  Cancel
+                                </button>
+                              </div>
+                            );
+                          }
+                          return (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDismissKey(dKey)}
+                              className="text-zinc-500 hover:text-zinc-200 transition cursor-pointer ml-auto"
+                            >
+                              Dismiss
+                            </button>
+                          );
+                        })()}
                       </div>
                     </div>
                   </div>
                 );
               })}
 
-              {incomingRequests.length === 0 && groupedSuggestions.length === 0 && (
+              {incomingRequests.length === 0 &&
+                removedNotices.length === 0 &&
+                groupedSuggestions.length === 0 && (
                 <div className="py-16 text-center space-y-2">
                   <p className="text-sm font-semibold text-zinc-200">No suggestions yet</p>
                   <p className="text-xs text-zinc-500 max-w-xs mx-auto leading-relaxed">
@@ -584,6 +761,20 @@ export const InboxDrawer: React.FC = () => {
                       </p>
                     );
                   }
+                  const exactRemovedByThem = removedFriendships.find((r) => {
+                    const otherUid = r.users.find((id) => id !== user?.uid) || '';
+                    const otherEmail = (getSenderProfile(r.profiles, otherUid).email || '').toLowerCase();
+                    return otherEmail === cleanQ && Boolean(r.removedByUid) && r.removedByUid !== user?.uid;
+                  });
+                  if (exactRemovedByThem) {
+                    const otherUid = exactRemovedByThem.users.find((id) => id !== user?.uid) || '';
+                    const other = getSenderProfile(exactRemovedByThem.profiles, otherUid);
+                    return (
+                      <p className="text-[11px] text-amber-300/90">
+                        {other.displayName || cleanQ} removed you from friends — you can send a new request to reconnect.
+                      </p>
+                    );
+                  }
                   return null;
                 })()}
 
@@ -610,11 +801,20 @@ export const InboxDrawer: React.FC = () => {
                       (p.email || '').toLowerCase().includes(q)
                     );
                   });
+                  const matchedRemoved = removedFriendships.filter((r) => {
+                    const otherUid = r.users.find((id) => id !== user?.uid) || '';
+                    const p = getSenderProfile(r.profiles, otherUid);
+                    return (
+                      (p.displayName || '').toLowerCase().includes(q) ||
+                      (p.email || '').toLowerCase().includes(q)
+                    );
+                  });
 
                   const hasAny =
                     matchedAccepted.length > 0 ||
                     matchedIncoming.length > 0 ||
                     matchedOutgoing.length > 0 ||
+                    matchedRemoved.length > 0 ||
                     lookingUp ||
                     Boolean(lookupMatch);
 
@@ -722,38 +922,117 @@ export const InboxDrawer: React.FC = () => {
                         );
                       })}
 
+                      {matchedRemoved.map((r) => {
+                        const otherUid = r.users.find((id) => id !== user?.uid) || '';
+                        const other = getSenderProfile(r.profiles, otherUid);
+                        const removedByOther = Boolean(r.removedByUid) && r.removedByUid !== user?.uid;
+                        const isBusy = busyPairId === r.id;
+                        return (
+                          <div
+                            key={r.id}
+                            className="px-3 py-2 flex items-center justify-between gap-3"
+                          >
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <img
+                                src={resolveAvatarUrl(other.photoURL)}
+                                alt={other.displayName || other.email}
+                                className="w-7 h-7 rounded-full object-cover ring-1 ring-white/15 shrink-0"
+                              />
+                              <div className="min-w-0">
+                                <p className="text-xs font-semibold text-white truncate">
+                                  {other.displayName || other.email}
+                                </p>
+                                <p className="text-[11px] text-amber-300/90 truncate">
+                                  {other.email}
+                                  {removedByOther ? ' · Removed you as friend' : ' · Previously removed'}
+                                </p>
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              disabled={isBusy || !other.email}
+                              onClick={async () => {
+                                if (!user?.uid || !other.email) return;
+                                setBusyPairId(r.id);
+                                setFeedback(null);
+                                try {
+                                  const res = await socialService.sendFriendRequestByEmail(
+                                    {
+                                      uid: user.uid,
+                                      email: user.email || '',
+                                      displayName: user.displayName || null,
+                                      photoURL: user.photoURL || null,
+                                    },
+                                    other.email
+                                  );
+                                  setFriendEmail('');
+                                  setLookupMatch(null);
+                                  setFeedback({
+                                    type: 'ok',
+                                    text: res.removedBefore
+                                      ? `Note: ${res.targetName} previously removed you as a friend. A new friend request has been sent.`
+                                      : `Friend request sent to ${res.targetName}.`,
+                                  });
+                                } catch (err: any) {
+                                  setFeedback({
+                                    type: 'err',
+                                    text: err?.message || 'Unable to send friend request.',
+                                  });
+                                } finally {
+                                  setBusyPairId(null);
+                                }
+                              }}
+                              className="px-3 py-1 rounded-full bg-white text-black hover:bg-zinc-200 text-[11px] font-semibold transition cursor-pointer shrink-0 disabled:opacity-50"
+                            >
+                              {isBusy ? '...' : 'Send request'}
+                            </button>
+                          </div>
+                        );
+                      })}
+
                       {lookingUp && (
                         <div className="px-3 py-2 text-xs text-zinc-400">
                           Checking {friendEmail.trim()}...
                         </div>
                       )}
 
-                      {!lookingUp && lookupMatch && (
-                        <div className="px-3 py-2 flex items-center justify-between gap-3">
-                          <div className="flex items-center gap-2.5 min-w-0">
-                            <img
-                              src={resolveAvatarUrl(lookupMatch.photoURL)}
-                              alt={lookupMatch.displayName || lookupMatch.email}
-                              className="w-7 h-7 rounded-full object-cover ring-1 ring-white/15 shrink-0"
-                            />
-                            <div className="min-w-0">
-                              <p className="text-xs font-semibold text-white truncate">
-                                {lookupMatch.displayName || lookupMatch.email}
-                              </p>
-                              <p className="text-[11px] text-zinc-400 truncate">
-                                {lookupMatch.email}
-                              </p>
+                      {!lookingUp &&
+                        lookupMatch &&
+                        !matchedRemoved.some((r) => r.users.includes(lookupMatch.uid)) && (() => {
+                        const wasRemovedByTarget = removedFriendships.some(
+                          (r) =>
+                            r.users.includes(lookupMatch.uid) &&
+                            Boolean(r.removedByUid) &&
+                            r.removedByUid !== user?.uid
+                        );
+                        return (
+                          <div className="px-3 py-2 flex items-center justify-between gap-3">
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <img
+                                src={resolveAvatarUrl(lookupMatch.photoURL)}
+                                alt={lookupMatch.displayName || lookupMatch.email}
+                                className="w-7 h-7 rounded-full object-cover ring-1 ring-white/15 shrink-0"
+                              />
+                              <div className="min-w-0">
+                                <p className="text-xs font-semibold text-white truncate">
+                                  {lookupMatch.displayName || lookupMatch.email}
+                                </p>
+                                <p className="text-[11px] text-zinc-400 truncate">
+                                  {lookupMatch.email}
+                                  {wasRemovedByTarget ? ' · Removed you as friend' : ''}
+                                </p>
+                              </div>
                             </div>
+                            <button
+                              type="submit"
+                              disabled={submittingFriend}
+                              className="px-3 py-1 rounded-full bg-white text-black hover:bg-zinc-200 text-[11px] font-semibold transition cursor-pointer shrink-0"
+                            >
+                              {wasRemovedByTarget ? 'Send request' : 'Add friend'}
+                            </button>
                           </div>
-                          <button
-                            type="submit"
-                            disabled={submittingFriend}
-                            className="px-3 py-1 rounded-full bg-white text-black hover:bg-zinc-200 text-[11px] font-semibold transition cursor-pointer shrink-0"
-                          >
-                            Add friend
-                          </button>
-                        </div>
-                      )}
+                        );
+                      })()}
                     </div>
                   );
                 })()}
@@ -776,37 +1055,65 @@ export const InboxDrawer: React.FC = () => {
                 </div>
                 {acceptedFriends.length > 0 ? (
                   <div className="divide-y divide-white/8">
-                    {acceptedFriends.map(({ pairId, profile }) => (
-                      <div
-                        key={pairId}
-                        className="py-3 flex items-center justify-between gap-3 group"
-                      >
-                        <div className="flex items-center gap-3 min-w-0">
-                          <img
-                            src={resolveAvatarUrl(profile.photoURL)}
-                            alt={profile.displayName || ''}
-                            className="w-9 h-9 rounded-full object-cover ring-1 ring-white/12 shrink-0"
-                          />
-                          <div className="min-w-0">
-                            <p className="text-xs font-semibold text-white truncate">
-                              {profile.displayName || profile.email}
-                            </p>
-                            {profile.email && (
-                              <p className="text-[11px] text-zinc-500 truncate">
-                                {profile.email}
-                              </p>
-                            )}
-                          </div>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => socialService.removeFriendship(pairId)}
-                          className="text-[11px] text-zinc-500 hover:text-red-400 transition cursor-pointer"
+                    {acceptedFriends.map(({ pairId, profile }) => {
+                      const confirming = confirmRemovePairId === pairId;
+                      const isBusy = busyPairId === pairId;
+                      return (
+                        <div
+                          key={pairId}
+                          className="py-3 flex items-center justify-between gap-3 group"
                         >
-                          Remove
-                        </button>
-                      </div>
-                    ))}
+                          <div className="flex items-center gap-3 min-w-0">
+                            <img
+                              src={resolveAvatarUrl(profile.photoURL)}
+                              alt={profile.displayName || ''}
+                              className="w-9 h-9 rounded-full object-cover ring-1 ring-white/12 shrink-0"
+                            />
+                            <div className="min-w-0">
+                              <p className="text-xs font-semibold text-white truncate">
+                                {profile.displayName || profile.email}
+                              </p>
+                              {profile.email && (
+                                <p className="text-[11px] text-zinc-500 truncate">
+                                  {profile.email}
+                                </p>
+                              )}
+                            </div>
+                          </div>
+                          {confirming ? (
+                            <div className="flex items-center gap-2 shrink-0">
+                              <span className="text-[10px] text-zinc-400 hidden sm:inline">
+                                Remove?
+                              </span>
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => handleConfirmRemoveFriend(pairId)}
+                                className="px-2.5 py-1 rounded-full bg-red-600 hover:bg-red-500 text-white text-[11px] font-semibold transition cursor-pointer disabled:opacity-50"
+                              >
+                                {isBusy ? '...' : 'Confirm'}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => setConfirmRemovePairId(null)}
+                                className="px-2 py-1 text-[11px] text-zinc-400 hover:text-white transition cursor-pointer"
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmRemovePairId(pairId)}
+                              className="text-[11px] text-zinc-500 hover:text-red-400 transition cursor-pointer shrink-0"
+                            >
+                              Remove
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })}
                   </div>
                 ) : (
                   <p className="text-xs text-zinc-500 py-4">

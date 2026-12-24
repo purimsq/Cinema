@@ -3,7 +3,7 @@ import { useNavigate, useLocation } from 'react-router-dom';
 import { Search, ChevronDown, Home, Film, Tv, TrendingUp, Bookmark, ArrowLeft, X, Wand2, Bell } from 'lucide-react';
 import { useCinemaStore } from '../store/useCinemaStore';
 import { useAuthStore } from '../store/useAuthStore';
-import { useSocialStore } from '../store/useSocialStore';
+import { useSocialStore, refreshSocialData } from '../store/useSocialStore';
 import { ProfileDropdown } from './ProfileDropdown';
 import { InboxDrawer } from './InboxDrawer';
 import { FilterBar } from './FilterBar';
@@ -33,8 +33,11 @@ export const Navbar: React.FC<NavbarProps> = ({
   const pendingIncomingCount = friendships.filter(
     (f) => f.status === 'pending' && Boolean(user?.uid) && f.recipientUid === user?.uid
   ).length;
+  const removedNoticeCount = friendships.filter(
+    (f) => f.status === 'removed' && Boolean(user?.uid) && Boolean(f.removedByUid) && f.removedByUid !== user?.uid
+  ).length;
   const unseenSuggestionCount = suggestions.filter((s) => !s.seen).length;
-  const unreadCount = pendingIncomingCount + unseenSuggestionCount;
+  const unreadCount = pendingIncomingCount + removedNoticeCount + unseenSuggestionCount;
 
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
@@ -338,6 +341,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             <button
               onClick={() => {
                 setIsProfileOpen(false);
+                refreshSocialData(user?.uid);
                 openDrawer();
               }}
               className="relative p-2.5 rounded-full frosted-glass text-zinc-300 hover:text-white transition cursor-pointer hover:scale-105 active:scale-95"

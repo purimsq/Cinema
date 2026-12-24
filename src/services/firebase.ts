@@ -22,6 +22,7 @@ import {
   query,
   where,
   limit,
+  getDocs,
   onSnapshot,
   serverTimestamp,
 } from 'firebase/firestore';
@@ -63,6 +64,7 @@ export {
   query,
   where,
   limit,
+  getDocs,
   onSnapshot,
   serverTimestamp,
 };

@@ -4,7 +4,7 @@ import { X } from 'lucide-react';
 import { MediaItem } from '../types/cinema';
 import { DirectoryProfile } from '../types/social';
 import { useAuthStore } from '../store/useAuthStore';
-import { useSocialStore } from '../store/useSocialStore';
+import { useSocialStore, refreshSocialData } from '../store/useSocialStore';
 import { socialService } from '../services/socialService';
 import { resolveAvatarUrl } from '../utils/avatars';
 import { getImageUrl } from '../services/tmdb';
@@ -44,6 +44,7 @@ export const ShareSuggestModal: React.FC<ShareSuggestModalProps> = ({
 
   useEffect(() => {
     if (!isOpen) return;
+    refreshSocialData(user?.uid);
     setSelectedUids([]);
     setQueuedRequests([]);
     setRecipientQuery('');
@@ -128,6 +129,35 @@ export const ShareSuggestModal: React.FC<ShareSuggestModalProps> = ({
       );
   }, [friendships, liveProfiles, user?.uid, recipientQuery]);
 
+  const removedMatches = useMemo(() => {
+    if (!user?.uid) return [];
+    const q = recipientQuery.trim().toLowerCase();
+    if (!q) return [];
+    return friendships
+      .filter((f) => f.status === 'removed')
+      .map((f) => {
+        const otherUid = f.users.find((id) => id !== user.uid) || '';
+        const snap = f.profiles?.[otherUid];
+        const live = liveProfiles[otherUid];
+        const email = live?.email || snap?.email || '';
+        const displayName = live?.displayName || snap?.displayName || email || 'User';
+        const removedByOther = Boolean(f.removedByUid) && f.removedByUid !== user.uid;
+        return {
+          pairId: f.id,
+          uid: otherUid,
+          email,
+          displayName,
+          photoURL: live?.photoURL || snap?.photoURL || null,
+          removedByOther,
+        };
+      })
+      .filter(
+        (p) =>
+          Boolean(p.email) &&
+          (p.displayName.toLowerCase().includes(q) || p.email.toLowerCase().includes(q))
+      );
+  }, [friendships, liveProfiles, user?.uid, recipientQuery]);
+
   const friendByUid = useMemo(() => {
     const map = new Map<string, (typeof friends)[number]>();
     for (const f of friends) map.set(f.uid, f);
@@ -164,7 +194,7 @@ export const ShareSuggestModal: React.FC<ShareSuggestModalProps> = ({
     const trimmed = recipientQuery.trim().toLowerCase();
     const looksLikeEmail = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(trimmed);
     const alreadyKnown = friendships.some((f) => {
-      if (!user?.uid) return false;
+      if (!user?.uid || f.status === 'removed') return false;
       const otherUid = f.users.find((id) => id !== user.uid) || '';
       const email = (liveProfiles[otherUid]?.email || f.profiles?.[otherUid]?.email || '').toLowerCase();
       return email === trimmed;
@@ -427,6 +457,7 @@ export const ShareSuggestModal: React.FC<ShareSuggestModalProps> = ({
     (matchingUnselectedFriends.length > 0 ||
       matchingSelectedFriends.length > 0 ||
       pendingMatches.length > 0 ||
+      removedMatches.length > 0 ||
       lookingUpEmail ||
       Boolean(emailMatch) ||
       friends.length === 0);
@@ -668,14 +699,71 @@ export const ShareSuggestModal: React.FC<ShareSuggestModalProps> = ({
                   </div>
                 ))}
 
+                {removedMatches.map((r) => {
+                  const queued = isRequestAlreadyQueued(r.uid, r.email);
+                  return (
+                    <button
+                      type="button"
+                      key={r.pairId}
+                      disabled={queued}
+                      onClick={() =>
+                        !queued &&
+                        queueRequestRecipient({
+                          uid: r.uid,
+                          email: r.email,
+                          displayName: r.displayName,
+                          photoURL: r.photoURL,
+                        })
+                      }
+                      className={`w-full px-3 py-2.5 flex items-center justify-between gap-3 text-left transition ${
+                        queued ? 'opacity-75 cursor-default' : 'hover:bg-white/[0.06] cursor-pointer'
+                      }`}
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <img
+                          src={resolveAvatarUrl(r.photoURL)}
+                          alt={r.displayName}
+                          className="w-8 h-8 rounded-full object-cover ring-1 ring-white/15 shrink-0"
+                        />
+                        <div className="min-w-0">
+                          <p className="text-xs font-semibold text-white truncate">
+                            {r.displayName}
+                          </p>
+                          <p className="text-[11px] text-amber-300/90 truncate">
+                            {r.email} · {r.removedByOther ? 'Removed you from friends' : 'Previously removed'}
+                          </p>
+                        </div>
+                      </div>
+                      <span
+                        className={`px-2.5 py-0.5 rounded-full text-[10px] font-semibold shrink-0 border ${
+                          queued
+                            ? 'bg-amber-500/15 border-amber-500/35 text-amber-300'
+                            : 'bg-white text-black border-transparent'
+                        }`}
+                      >
+                        {queued ? 'Request · Added' : '+ Queue request'}
+                      </span>
+                    </button>
+                  );
+                })}
+
                 {lookingUpEmail && (
                   <div className="px-3 py-2.5 text-xs text-zinc-400">
                     Looking up {recipientQuery.trim()}...
                   </div>
                 )}
 
-                {!lookingUpEmail && emailMatch && (() => {
+                {!lookingUpEmail &&
+                  emailMatch &&
+                  !removedMatches.some((r) => r.uid === emailMatch.uid) && (() => {
                   const queued = isRequestAlreadyQueued(emailMatch.uid, emailMatch.email);
+                  const removedByTarget = friendships.some(
+                    (f) =>
+                      f.status === 'removed' &&
+                      f.users.includes(emailMatch.uid) &&
+                      Boolean(f.removedByUid) &&
+                      f.removedByUid !== user?.uid
+                  );
                   return (
                     <button
                       type="button"
@@ -696,7 +784,8 @@ export const ShareSuggestModal: React.FC<ShareSuggestModalProps> = ({
                             {emailMatch.displayName || emailMatch.email}
                           </p>
                           <p className="text-[11px] text-zinc-400 truncate">
-                            {emailMatch.email} · Not a friend yet
+                            {emailMatch.email} ·{' '}
+                            {removedByTarget ? 'Removed you from friends' : 'Not a friend yet'}
                           </p>
                         </div>
                       </div>
@@ -716,6 +805,7 @@ export const ShareSuggestModal: React.FC<ShareSuggestModalProps> = ({
                 {!lookingUpEmail &&
                   !emailMatch &&
                   pendingMatches.length === 0 &&
+                  removedMatches.length === 0 &&
                   matchingUnselectedFriends.length === 0 &&
                   matchingSelectedFriends.length === 0 &&
                   friends.length === 0 && (

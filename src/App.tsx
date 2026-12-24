@@ -26,6 +26,7 @@ import { MediaCard } from './components/MediaCard';
 import { AuthPage } from './pages/AuthPage';
 import { TitleBar } from './components/TitleBar';
 import { useAuthStore, initAuthListener } from './store/useAuthStore';
+import { refreshSocialData } from './store/useSocialStore';
 import logoImg from './assets/logo.png';
 
 // My List (Watchlist) Component (Compact)
@@ -101,6 +102,19 @@ export const App: React.FC = () => {
       unsubscribe();
     };
   }, []);
+
+  // Re-sync friends & suggestions whenever window regains focus or network reconnects
+  useEffect(() => {
+    if (!user?.uid) return;
+    refreshSocialData(user.uid);
+    const onFocusOrOnline = () => refreshSocialData(user.uid);
+    window.addEventListener('focus', onFocusOrOnline);
+    window.addEventListener('online', onFocusOrOnline);
+    return () => {
+      window.removeEventListener('focus', onFocusOrOnline);
+      window.removeEventListener('online', onFocusOrOnline);
+    };
+  }, [user?.uid]);
 
   // Initialize TMDB key if saved
   useEffect(() => {

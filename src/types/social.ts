@@ -10,7 +10,8 @@ export interface FriendshipRecord {
   users: [string, string];
   requesterUid: string;
   recipientUid: string;
-  status: 'pending' | 'accepted';
+  status: 'pending' | 'accepted' | 'removed';
+  removedByUid?: string | null;
   profiles: Record<string, DirectoryProfile>;
   createdAtMs: number;
 }

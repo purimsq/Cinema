@@ -7,6 +7,7 @@ import {
   query,
   where,
   limit,
+  getDocs,
   onSnapshot,
 } from '../services/firebase';
 import { DirectoryProfile, FriendSuggestion, FriendshipRecord } from '../types/social';
@@ -105,77 +106,45 @@ function toMillisSafe(ts: any): number {
   return Date.now();
 }
 
-export function startSocialListeners(uid: string) {
-  if (!uid || !auth.currentUser || auth.currentUser.uid !== uid) return;
-  if (useSocialStore.getState().listeningUid === uid) return;
-
-  stopSocialListeners();
-  useSocialStore.setState({ listeningUid: uid });
-
-  const fQuery = query(
-    collection(db, 'friendships'),
-    where('users', 'array-contains', uid),
-    limit(150)
-  );
-  unsubFriendships = onSnapshot(
-    fQuery,
-    (snap) => {
-      const records: FriendshipRecord[] = snap.docs
-        .map((d) => {
-          const data = d.data() as any;
-          return {
-            id: d.id,
-            users: data.users || [uid, uid],
-            requesterUid: data.requesterUid || '',
-            recipientUid: data.recipientUid || '',
-            status: data.status || 'pending',
-            profiles: data.profiles || {},
-            createdAtMs: toMillisSafe(data.createdAt),
-          };
-        })
-        .sort((a, b) => b.createdAtMs - a.createdAtMs);
-      useSocialStore.getState().setData({ friendships: records });
-      syncFriendProfileListeners(records, uid);
-    },
-    (err) => {
-      console.warn('[Social] Friendships listener notice:', err?.code || err);
-    }
-  );
-
-  const sQuery = query(
-    collection(db, 'suggestions'),
-    where('toUid', '==', uid),
-    limit(250)
-  );
-  unsubSuggestions = onSnapshot(
-    sQuery,
-    (snap) => {
-      const items: FriendSuggestion[] = snap.docs
-        .map((d) => {
-          const data = d.data() as any;
-          return {
-            id: d.id,
-            fromUid: data.fromUid || '',
-            fromName: data.fromName || 'Friend',
-            fromPhoto: data.fromPhoto || null,
-            toUid: data.toUid || uid,
-            media: data.media,
-            note: data.note || '',
-            seen: Boolean(data.seen),
-            createdAtMs: toMillisSafe(data.createdAt),
-          };
-        })
-        .filter((s) => Boolean(s.media && s.media.id))
-        .sort((a, b) => b.createdAtMs - a.createdAtMs);
-      useSocialStore.getState().setData({ suggestions: items });
-    },
-    (err) => {
-      console.warn('[Social] Suggestions listener notice:', err?.code || err);
-    }
-  );
+function mapFriendshipsDocs(docs: any[], uid: string): FriendshipRecord[] {
+  return docs
+    .map((d) => {
+      const data = d.data() as any;
+      return {
+        id: d.id,
+        users: data.users || [uid, uid],
+        requesterUid: data.requesterUid || '',
+        recipientUid: data.recipientUid || '',
+        status: data.status || 'pending',
+        removedByUid: data.removedByUid || null,
+        profiles: data.profiles || {},
+        createdAtMs: toMillisSafe(data.createdAt),
+      } as FriendshipRecord;
+    })
+    .sort((a, b) => b.createdAtMs - a.createdAtMs);
 }
 
-export function stopSocialListeners() {
+function mapSuggestionsDocs(docs: any[], uid: string): FriendSuggestion[] {
+  return docs
+    .map((d) => {
+      const data = d.data() as any;
+      return {
+        id: d.id,
+        fromUid: data.fromUid || '',
+        fromName: data.fromName || 'Friend',
+        fromPhoto: data.fromPhoto || null,
+        toUid: data.toUid || uid,
+        media: data.media,
+        note: data.note || '',
+        seen: Boolean(data.seen),
+        createdAtMs: toMillisSafe(data.createdAt),
+      } as FriendSuggestion;
+    })
+    .filter((s) => Boolean(s.media && s.media.id))
+    .sort((a, b) => b.createdAtMs - a.createdAtMs);
+}
+
+function teardownListenersOnly() {
   if (unsubFriendships) {
     unsubFriendships();
     unsubFriendships = null;
@@ -188,6 +157,84 @@ export function stopSocialListeners() {
     unsub();
   }
   profileUnsubs.clear();
-  useSocialStore.getState().clearSocialState();
+  useSocialStore.setState({ listeningUid: null });
 }
 
+export function startSocialListeners(uid: string) {
+  if (!uid || !auth.currentUser || auth.currentUser.uid !== uid) return;
+  if (useSocialStore.getState().listeningUid === uid && unsubFriendships && unsubSuggestions) {
+    return;
+  }
+
+  teardownListenersOnly();
+  useSocialStore.setState({ listeningUid: uid });
+
+  const fQuery = query(
+    collection(db, 'friendships'),
+    where('users', 'array-contains', uid),
+    limit(150)
+  );
+  unsubFriendships = onSnapshot(
+    fQuery,
+    (snap) => {
+      const records = mapFriendshipsDocs(snap.docs, uid);
+      useSocialStore.getState().setData({ friendships: records });
+      syncFriendProfileListeners(records, uid);
+    },
+    (err) => {
+      console.warn('[Social] Friendships listener notice:', err?.code || err);
+      // Allow future startSocialListeners/refreshSocialData calls to recover cleanly
+      useSocialStore.setState({ listeningUid: null });
+    }
+  );
+
+  const sQuery = query(
+    collection(db, 'suggestions'),
+    where('toUid', '==', uid),
+    limit(250)
+  );
+  unsubSuggestions = onSnapshot(
+    sQuery,
+    (snap) => {
+      const items = mapSuggestionsDocs(snap.docs, uid);
+      useSocialStore.getState().setData({ suggestions: items });
+    },
+    (err) => {
+      console.warn('[Social] Suggestions listener notice:', err?.code || err);
+      useSocialStore.setState({ listeningUid: null });
+    }
+  );
+}
+
+/**
+ * Ensures listeners are active and performs a quick fresh read (recovers seamlessly
+ * after OS sleep, temporary network drops, or delayed auth restoration).
+ */
+export async function refreshSocialData(uid?: string | null) {
+  const targetUid = uid || auth.currentUser?.uid;
+  if (!targetUid || !auth.currentUser || auth.currentUser.uid !== targetUid) return;
+
+  startSocialListeners(targetUid);
+
+  try {
+    const [fSnap, sSnap] = await Promise.all([
+      getDocs(
+        query(collection(db, 'friendships'), where('users', 'array-contains', targetUid), limit(150))
+      ),
+      getDocs(
+        query(collection(db, 'suggestions'), where('toUid', '==', targetUid), limit(250))
+      ),
+    ]);
+    const records = mapFriendshipsDocs(fSnap.docs, targetUid);
+    const items = mapSuggestionsDocs(sSnap.docs, targetUid);
+    useSocialStore.getState().setData({ friendships: records, suggestions: items });
+    syncFriendProfileListeners(records, targetUid);
+  } catch {
+    // Ignore transient network errors; onSnapshot remains primary
+  }
+}
+
+export function stopSocialListeners() {
+  teardownListenersOnly();
+  useSocialStore.getState().clearSocialState();
+}
