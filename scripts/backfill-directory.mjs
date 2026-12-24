@@ -5,12 +5,12 @@ import { getAuth } from 'firebase-admin/auth';
 import { FieldValue, getFirestore } from 'firebase-admin/firestore';
 
 const PRESET_FILESTEMS = [
-  { id: 'kawaii-kitty', stem: 'kawaii-kitty' },
-  { id: 'kawaii-bunny', stem: 'kawaii-bunny' },
-  { id: 'chibi-sakura', stem: 'chibi-sakura' },
-  { id: 'aurora-mystic', stem: 'aurora-mystic' },
-  { id: 'luna-nova', stem: 'luna-nova' },
-  { id: 'scarlet-neko', stem: 'scarlet-neko' },
+  { id: 'strawberry-chibi', stem: 'strawberry-chibi' },
+  { id: 'cozy-reader', stem: 'cozy-reader' },
+  { id: 'ruby-chibi', stem: 'ruby-chibi' },
+  { id: 'pink-ribbon', stem: 'pink-ribbon' },
+  { id: 'bow-kitten', stem: 'bow-kitten' },
+  { id: 'toast-kitty', stem: 'toast-kitty' },
   { id: 'valkyrie-prime', stem: 'valkyrie-prime' },
   { id: 'crimson-oni', stem: 'crimson-oni' },
   { id: 'neon-ronin', stem: 'neon-ronin' },
@@ -19,16 +19,36 @@ const PRESET_FILESTEMS = [
   { id: 'cinema-dragon', stem: 'logo' },
 ];
 
+const LEGACY_GIRL_AVATAR_FALLBACK = {
+  'kawaii-kitty': 'bow-kitten',
+  'kawaii-bunny': 'toast-kitty',
+  'chibi-sakura': 'strawberry-chibi',
+  'aurora-mystic': 'cozy-reader',
+  'luna-nova': 'pink-ribbon',
+  'scarlet-neko': 'ruby-chibi',
+};
+
 function toPortableAvatar(raw) {
   if (!raw || typeof raw !== 'string') return '';
   const trimmed = raw.trim();
   if (!trimmed) return '';
-  if (trimmed.startsWith('preset:')) return trimmed;
+  if (trimmed.startsWith('preset:')) {
+    const rawId = trimmed.slice('preset:'.length);
+    return `preset:${LEGACY_GIRL_AVATAR_FALLBACK[rawId] || rawId}`;
+  }
   const filePart = trimmed.split('?')[0].split('#')[0].split('/').pop() || '';
   const match = PRESET_FILESTEMS.find(
-    ({ stem }) => filePart === `${stem}.png` || filePart.startsWith(`${stem}-`)
+    ({ stem }) =>
+      filePart === `${stem}.png` ||
+      filePart === `${stem}.jpg` ||
+      filePart === `${stem}.jpeg` ||
+      filePart.startsWith(`${stem}-`)
   );
   if (match) return `preset:${match.id}`;
+  const legacyStem = Object.keys(LEGACY_GIRL_AVATAR_FALLBACK).find(
+    (stem) => filePart === `${stem}.png` || filePart.startsWith(`${stem}-`)
+  );
+  if (legacyStem) return `preset:${LEGACY_GIRL_AVATAR_FALLBACK[legacyStem]}`;
   return trimmed.length <= 2000 ? trimmed : '';
 }
 

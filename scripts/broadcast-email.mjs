@@ -13,11 +13,12 @@ const ROOT_DIR = path.resolve(__dirname, '..');
 
 const ASSET_PATHS = {
   logo: path.join(ROOT_DIR, 'public', 'logo.png'),
-  homeBanner: path.join(__dirname, 'assets', 'app-home-filters.jpg'),
-  matcherBanner: path.join(__dirname, 'assets', 'app-pick-matcher.jpg'),
+  friendsBanner: path.join(__dirname, 'assets', 'app-friends-suggestions.jpg'),
+  matcherBanner: path.join(__dirname, 'assets', 'app-pick-matcher-v2.jpg'),
+  castNextBanner: path.join(__dirname, 'assets', 'app-cast-next-v2.jpg'),
 };
 
-const DEFAULT_SUBJECT = "Cinema Newsletter — Meet Pick For Me, Smart Search & v1.0.0";
+const DEFAULT_SUBJECT = "Cinema Newsletter — Friends & Suggestions, Pick For Me Vibes & v1.0.1";
 
 function loadEnvFiles() {
   const candidates = ['.env', '.env.local'];
@@ -233,14 +234,19 @@ function getCidAttachments() {
       cid: 'cinema-logo',
     },
     {
-      filename: 'app-home-filters.jpg',
-      path: ASSET_PATHS.homeBanner,
-      cid: 'cinema-home-filters',
+      filename: 'app-friends-suggestions.jpg',
+      path: ASSET_PATHS.friendsBanner,
+      cid: 'cinema-friends-suggestions',
     },
     {
-      filename: 'app-pick-matcher.jpg',
+      filename: 'app-pick-matcher-v2.jpg',
       path: ASSET_PATHS.matcherBanner,
       cid: 'cinema-pick-matcher',
+    },
+    {
+      filename: 'app-cast-next-v2.jpg',
+      path: ASSET_PATHS.castNextBanner,
+      cid: 'cinema-cast-next',
     },
   ];
 }
@@ -276,7 +282,7 @@ async function main() {
 
   const appUrl = process.env.BROADCAST_APP_URL || 'https://cinema-three-alpha.vercel.app';
   const downloadUrl =
-    process.env.BROADCAST_DOWNLOAD_URL || 'https://github.com/purimsq/Cinema/releases/tag/1.0.0';
+    process.env.BROADCAST_DOWNLOAD_URL || 'https://github.com/purimsq/Cinema/releases/tag/1.0.1';
 
   if (args.mode === 'preview') {
     const html = generateBroadcastEmailHtml({
@@ -287,8 +293,9 @@ async function main() {
       downloadUrl,
       assets: {
         logoSrc: fileToDataUri(ASSET_PATHS.logo, 'image/png'),
-        homeBannerSrc: fileToDataUri(ASSET_PATHS.homeBanner, 'image/jpeg'),
+        friendsBannerSrc: fileToDataUri(ASSET_PATHS.friendsBanner, 'image/jpeg'),
         matcherBannerSrc: fileToDataUri(ASSET_PATHS.matcherBanner, 'image/jpeg'),
+        castNextBannerSrc: fileToDataUri(ASSET_PATHS.castNextBanner, 'image/jpeg'),
       },
     });
 

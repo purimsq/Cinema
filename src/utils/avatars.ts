@@ -4,12 +4,12 @@ import neonRonin from '../assets/avatars/neon-ronin.png';
 import valkyriePrime from '../assets/avatars/valkyrie-prime.png';
 import ghostPhantom from '../assets/avatars/ghost-phantom.png';
 import mechaCommander from '../assets/avatars/mecha-commander.png';
-import auroraMystic from '../assets/avatars/aurora-mystic.png';
-import lunaNova from '../assets/avatars/luna-nova.png';
-import scarletNeko from '../assets/avatars/scarlet-neko.png';
-import kawaiiKitty from '../assets/avatars/kawaii-kitty.png';
-import kawaiiBunny from '../assets/avatars/kawaii-bunny.png';
-import chibiSakura from '../assets/avatars/chibi-sakura.png';
+import strawberryChibi from '../assets/avatars/strawberry-chibi.jpg';
+import cozyReader from '../assets/avatars/cozy-reader.jpg';
+import rubyChibi from '../assets/avatars/ruby-chibi.jpg';
+import pinkRibbon from '../assets/avatars/pink-ribbon.jpg';
+import bowKitten from '../assets/avatars/bow-kitten.png';
+import toastKitty from '../assets/avatars/toast-kitty.jpg';
 
 export type AvatarGroup = 'girls' | 'heroes';
 
@@ -23,45 +23,45 @@ export interface CinemaAvatar {
 
 export const AVATAR_PRESETS: CinemaAvatar[] = [
   {
-    id: 'kawaii-kitty',
-    name: 'Kitty Ribbon',
-    url: kawaiiKitty,
-    category: 'Kawaii Plush',
-    group: 'girls',
-  },
-  {
-    id: 'kawaii-bunny',
-    name: 'Mochi Bunny',
-    url: kawaiiBunny,
-    category: 'Kawaii Pastel',
-    group: 'girls',
-  },
-  {
-    id: 'chibi-sakura',
-    name: 'Sakura Chibi',
-    url: chibiSakura,
+    id: 'strawberry-chibi',
+    name: 'Strawberry Chibi',
+    url: strawberryChibi,
     category: 'Cute Cartoon',
     group: 'girls',
   },
   {
-    id: 'aurora-mystic',
-    name: 'Aurora Mystic',
-    url: auroraMystic,
-    category: 'Anime Fantasy',
+    id: 'cozy-reader',
+    name: 'Cozy Reader',
+    url: cozyReader,
+    category: 'Aesthetic Girl',
     group: 'girls',
   },
   {
-    id: 'luna-nova',
-    name: 'Luna Nova',
-    url: lunaNova,
-    category: 'Anime Girl',
+    id: 'ruby-chibi',
+    name: 'Ruby Chibi',
+    url: rubyChibi,
+    category: 'Chibi Anime',
     group: 'girls',
   },
   {
-    id: 'scarlet-neko',
-    name: 'Scarlet Neko',
-    url: scarletNeko,
-    category: 'Anime Crimson',
+    id: 'pink-ribbon',
+    name: 'Pink Ribbon',
+    url: pinkRibbon,
+    category: 'Soft Aesthetic',
+    group: 'girls',
+  },
+  {
+    id: 'bow-kitten',
+    name: 'Bow Kitten',
+    url: bowKitten,
+    category: 'Cozy Kitty',
+    group: 'girls',
+  },
+  {
+    id: 'toast-kitty',
+    name: 'Toast Kitty',
+    url: toastKitty,
+    category: 'Funny Cute',
     group: 'girls',
   },
   {
@@ -118,13 +118,23 @@ const PRESET_FILESTEMS: Array<{ id: string; stem: string }> = [
   { id: 'cinema-dragon', stem: 'logo' },
 ];
 
+const LEGACY_GIRL_AVATAR_FALLBACK: Record<string, string> = {
+  'kawaii-kitty': 'bow-kitten',
+  'kawaii-bunny': 'toast-kitty',
+  'chibi-sakura': 'strawberry-chibi',
+  'aurora-mystic': 'cozy-reader',
+  'luna-nova': 'pink-ribbon',
+  'scarlet-neko': 'ruby-chibi',
+};
+
 export function matchAvatarPreset(rawUrl?: string | null): CinemaAvatar | null {
   if (!rawUrl || typeof rawUrl !== 'string') return null;
   const trimmed = rawUrl.trim();
   if (!trimmed) return null;
 
   if (trimmed.startsWith('preset:')) {
-    const id = trimmed.slice('preset:'.length);
+    const rawId = trimmed.slice('preset:'.length);
+    const id = LEGACY_GIRL_AVATAR_FALLBACK[rawId] || rawId;
     return AVATAR_PRESETS.find((p) => p.id === id) || null;
   }
 
@@ -134,10 +144,22 @@ export function matchAvatarPreset(rawUrl?: string | null): CinemaAvatar | null {
   // Match dev, web (/assets/...), or Electron (file:///.../assets/...) bundled filenames
   const filePart = trimmed.split('?')[0].split('#')[0].split('/').pop() || '';
   const match = PRESET_FILESTEMS.find(
-    ({ stem }) => filePart === `${stem}.png` || filePart.startsWith(`${stem}-`)
+    ({ stem }) =>
+      filePart === `${stem}.png` ||
+      filePart === `${stem}.jpg` ||
+      filePart === `${stem}.jpeg` ||
+      filePart.startsWith(`${stem}-`)
   );
   if (match) {
     return AVATAR_PRESETS.find((p) => p.id === match.id) || null;
+  }
+
+  const legacyMatch = Object.keys(LEGACY_GIRL_AVATAR_FALLBACK).find(
+    (legacyStem) =>
+      filePart === `${legacyStem}.png` || filePart.startsWith(`${legacyStem}-`)
+  );
+  if (legacyMatch) {
+    return AVATAR_PRESETS.find((p) => p.id === LEGACY_GIRL_AVATAR_FALLBACK[legacyMatch]) || null;
   }
 
   return null;
