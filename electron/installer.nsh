@@ -9,11 +9,19 @@
 !macroend
 
 !macro customUnInstall
-  ; Completely clean all local user data, cache, indexedDB and session stores on uninstall
-  RMDir /r "$APPDATA\Cinema"
-  RMDir /r "$LOCALAPPDATA\Cinema"
-  RMDir /r "$LOCALAPPDATA\cinema-updater"
-  RMDir /r "$TEMP\cinema-electron-dev-profile"
+  ; Only clean local user data on an actual uninstall — never wipe AppData when upgrading (--updated)
+  ${ifNot} ${isUpdated}
+    ${if} $installMode == "all"
+      SetShellVarContext current
+    ${endif}
+    RMDir /r "$APPDATA\Cinema"
+    RMDir /r "$LOCALAPPDATA\Cinema"
+    RMDir /r "$LOCALAPPDATA\cinema-updater"
+    RMDir /r "$TEMP\cinema-electron-dev-profile"
+    ${if} $installMode == "all"
+      SetShellVarContext all
+    ${endif}
+  ${endif}
 !macroend
 
 
