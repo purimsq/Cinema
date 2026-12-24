@@ -49,15 +49,40 @@ const STYLE_OPTIONS: { value: RecommenderStyle; label: string }[] = [
 
 const PRESETS: { id: string; label: string; prefs: RecommenderPreferences }[] = [
   {
+    id: 'netflix_chill',
+    label: 'Netflix & Chill',
+    prefs: {
+      ...DEFAULT_RECOMMENDER_PREFS,
+      format: 'movie',
+      mood: 'romantic',
+      genres: ['romance', 'comedy'],
+      commitment: 'standard',
+      era: 'recent',
+      style: 'crowd_pleaser',
+    },
+  },
+  {
     id: 'popcorn',
-    label: 'Friday Popcorn Night',
+    label: 'Friday Popcorn',
     prefs: {
       ...DEFAULT_RECOMMENDER_PREFS,
       format: 'movie',
       mood: 'adrenaline',
+      genres: ['action', 'thriller'],
       commitment: 'standard',
       era: 'recent',
       style: 'crowd_pleaser',
+    },
+  },
+  {
+    id: 'cozy_night',
+    label: 'Cozy Night In',
+    prefs: {
+      ...DEFAULT_RECOMMENDER_PREFS,
+      format: 'any',
+      mood: 'cozy',
+      genres: ['comedy', 'family'],
+      style: 'balanced',
     },
   },
   {
@@ -67,6 +92,32 @@ const PRESETS: { id: string; label: string; prefs: RecommenderPreferences }[] = 
       ...DEFAULT_RECOMMENDER_PREFS,
       format: 'any',
       mood: 'mindbending',
+      genres: ['sci-fi', 'mystery'],
+      style: 'critically_acclaimed',
+    },
+  },
+  {
+    id: 'late_thriller',
+    label: 'Late-Night Thriller',
+    prefs: {
+      ...DEFAULT_RECOMMENDER_PREFS,
+      format: 'movie',
+      mood: 'scare',
+      genres: ['thriller', 'horror'],
+      commitment: 'quick',
+      era: 'recent',
+      style: 'balanced',
+    },
+  },
+  {
+    id: 'binge_weekend',
+    label: 'Binge Weekend',
+    prefs: {
+      ...DEFAULT_RECOMMENDER_PREFS,
+      format: 'tv',
+      mood: 'dark',
+      genres: ['crime', 'drama'],
+      commitment: 'binge',
       style: 'critically_acclaimed',
     },
   },
@@ -76,16 +127,19 @@ const PRESETS: { id: string; label: string; prefs: RecommenderPreferences }[] = 
     prefs: {
       ...DEFAULT_RECOMMENDER_PREFS,
       format: 'movie',
+      mood: 'feelgood',
       commitment: 'quick',
     },
   },
   {
-    id: 'gem',
-    label: 'Hidden Gems',
+    id: 'kdrama',
+    label: 'K-Drama Fix',
     prefs: {
       ...DEFAULT_RECOMMENDER_PREFS,
-      format: 'any',
-      style: 'hidden_gem',
+      format: 'kdrama',
+      mood: 'romantic',
+      era: 'recent',
+      style: 'crowd_pleaser',
     },
   },
   {
@@ -96,6 +150,15 @@ const PRESETS: { id: string; label: string; prefs: RecommenderPreferences }[] = 
       format: 'anime',
       mood: 'epic',
       style: 'critically_acclaimed',
+    },
+  },
+  {
+    id: 'gem',
+    label: 'Hidden Gems',
+    prefs: {
+      ...DEFAULT_RECOMMENDER_PREFS,
+      format: 'any',
+      style: 'hidden_gem',
     },
   },
 ];
@@ -123,10 +186,18 @@ export const PickForMePage: React.FC = () => {
   const [showGenres, setShowGenres] = useState(false);
 
   const [prefs, setPrefs] = useState<RecommenderPreferences>(DEFAULT_RECOMMENDER_PREFS);
+  const [activePresetId, setActivePresetId] = useState<string | null>(null);
   const [results, setResults] = useState<ScoredRecommendation[]>([]);
   const [loading, setLoading] = useState(false);
   const [hasSearched, setHasSearched] = useState(false);
   const [shownIds, setShownIds] = useState<number[]>([]);
+
+  const updatePrefs = (
+    updater: (prev: RecommenderPreferences) => RecommenderPreferences
+  ) => {
+    setActivePresetId(null);
+    setPrefs(updater);
+  };
 
   // Gentle staged entrance on mount
   useEffect(() => {
@@ -184,7 +255,7 @@ export const PickForMePage: React.FC = () => {
   };
 
   const handleToggleGenre = (key: string) => {
-    setPrefs((prev) => ({
+    updatePrefs((prev) => ({
       ...prev,
       genres: prev.genres.includes(key)
         ? prev.genres.filter((g) => g !== key)
@@ -192,10 +263,11 @@ export const PickForMePage: React.FC = () => {
     }));
   };
 
-  const handlePresetClick = (presetPrefs: RecommenderPreferences) => {
-    setPrefs(presetPrefs);
+  const handlePresetClick = (preset: (typeof PRESETS)[number]) => {
+    setActivePresetId(preset.id);
+    setPrefs(preset.prefs);
     setShownIds([]);
-    runMatch(presetPrefs, []);
+    runMatch(preset.prefs, []);
   };
 
   const handleSkipTopPick = () => {
@@ -280,6 +352,27 @@ export const PickForMePage: React.FC = () => {
         </button>
       </div>
 
+      {/* Single-Row Scrollable Preset Rail (Google-style compact chips; zero vertical bloat) */}
+      <div className="flex items-center gap-2 overflow-x-auto scrollbar-none py-0.5 animate-fade-in">
+        {PRESETS.map((preset) => {
+          const active = activePresetId === preset.id;
+          return (
+            <button
+              key={preset.id}
+              type="button"
+              onClick={() => handlePresetClick(preset)}
+              className={`px-3.5 py-1.5 rounded-full text-xs font-medium border whitespace-nowrap shrink-0 transition cursor-pointer ${
+                active
+                  ? 'bg-white text-black border-white font-semibold shadow-sm'
+                  : 'bg-white/[0.04] hover:bg-white/[0.09] border-white/10 text-zinc-300 hover:text-white'
+              }`}
+            >
+              {preset.label}
+            </button>
+          );
+        })}
+      </div>
+
       {/* Preferences Module: Minimizes cleanly once Match is clicked */}
       {isMinimized ? (
         <div className="rounded-2xl bg-[#0d0d13] border border-white/10 px-4 py-3 flex flex-wrap items-center justify-between gap-3 animate-fade-in">
@@ -318,21 +411,6 @@ export const PickForMePage: React.FC = () => {
           style={{ animationDelay: '70ms' }}
           className="opacity-0 animate-fade-in space-y-5"
         >
-          {/* Quick Presets */}
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-[11px] font-medium text-zinc-500 mr-1">Quick picks:</span>
-            {PRESETS.map((preset) => (
-              <button
-                key={preset.id}
-                type="button"
-                onClick={() => handlePresetClick(preset.prefs)}
-                className="px-3 py-1 rounded-full bg-white/[0.04] hover:bg-white/[0.09] border border-white/10 text-xs font-medium text-zinc-300 hover:text-white transition cursor-pointer"
-              >
-                {preset.label}
-              </button>
-            ))}
-          </div>
-
           {/* Calm Preferences Card */}
           <div className="rounded-2xl bg-[#0d0d13] border border-white/10 p-5 sm:p-6 space-y-6">
             {/* Format */}
@@ -345,7 +423,7 @@ export const PickForMePage: React.FC = () => {
                     <button
                       key={opt.value}
                       type="button"
-                      onClick={() => setPrefs((p) => ({ ...p, format: opt.value }))}
+                      onClick={() => updatePrefs((p) => ({ ...p, format: opt.value }))}
                       className={`px-3.5 py-1.5 rounded-full text-xs font-semibold border transition cursor-pointer ${
                         active
                           ? 'bg-white text-black border-white'
@@ -369,7 +447,7 @@ export const PickForMePage: React.FC = () => {
                     <button
                       key={mood.key}
                       type="button"
-                      onClick={() => setPrefs((p) => ({ ...p, mood: mood.key }))}
+                      onClick={() => updatePrefs((p) => ({ ...p, mood: mood.key }))}
                       className={`px-3.5 py-2.5 rounded-xl border text-left transition cursor-pointer ${
                         active
                           ? 'bg-red-600/15 border-red-500/60 text-white'
@@ -395,7 +473,7 @@ export const PickForMePage: React.FC = () => {
                     <button
                       key={opt.value}
                       type="button"
-                      onClick={() => setPrefs((p) => ({ ...p, commitment: opt.value }))}
+                      onClick={() => updatePrefs((p) => ({ ...p, commitment: opt.value }))}
                       className={`px-2.5 py-1 rounded-lg text-xs font-medium border transition cursor-pointer ${
                         prefs.commitment === opt.value
                           ? 'bg-white text-black border-white'
@@ -415,7 +493,7 @@ export const PickForMePage: React.FC = () => {
                     <button
                       key={opt.value}
                       type="button"
-                      onClick={() => setPrefs((p) => ({ ...p, era: opt.value }))}
+                      onClick={() => updatePrefs((p) => ({ ...p, era: opt.value }))}
                       className={`px-2.5 py-1 rounded-lg text-xs font-medium border transition cursor-pointer ${
                         prefs.era === opt.value
                           ? 'bg-white text-black border-white'
@@ -435,7 +513,7 @@ export const PickForMePage: React.FC = () => {
                     <button
                       key={opt.value}
                       type="button"
-                      onClick={() => setPrefs((p) => ({ ...p, style: opt.value }))}
+                      onClick={() => updatePrefs((p) => ({ ...p, style: opt.value }))}
                       className={`px-2.5 py-1 rounded-lg text-xs font-medium border transition cursor-pointer ${
                         prefs.style === opt.value
                           ? 'bg-white text-black border-white'
@@ -508,6 +586,7 @@ export const PickForMePage: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => {
+                    setActivePresetId(null);
                     setPrefs(DEFAULT_RECOMMENDER_PREFS);
                     setShownIds([]);
                   }}

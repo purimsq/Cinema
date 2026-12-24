@@ -9,7 +9,6 @@ import { Top10Row } from '../components/Top10Row';
 import { NetworkFilterRow } from '../components/NetworkFilterRow';
 import { WidescreenSeriesRow } from '../components/WidescreenSeriesRow';
 import { GenreGrid } from '../components/GenreGrid';
-import { SurpriseMeBanner } from '../components/SurpriseMeBanner';
 import { MediaRow } from '../components/MediaRow';
 import { MediaCard } from '../components/MediaCard';
 import { FilterBar } from '../components/FilterBar';
@@ -491,8 +490,32 @@ export const HomePage: React.FC<HomePageProps> = ({
           {/* Browse by Genre Tiles (triggers real TMDB multi-genre discovery!) */}
           {activeCategory === 'home' && <GenreGrid onSelectGenre={handleSelectGenreTile} />}
 
-          {/* Surprise Me Banner (released titles only) */}
-          {activeCategory === 'home' && <SurpriseMeBanner onSurpriseMe={onOpenModal} />}
+          {/* Pick For Me CTA Banner (leads directly to /pick) */}
+          {activeCategory === 'home' && (
+            <section className="max-w-7xl mx-auto px-6 sm:px-12 pb-6">
+              <div className="rounded-2xl bg-[#0c0c14] border border-white/10 px-6 py-7 sm:px-10 sm:py-8 flex flex-col sm:flex-row sm:items-center justify-between gap-5">
+                <div className="space-y-1.5 max-w-xl">
+                  <p className="text-[11px] font-semibold uppercase tracking-widest text-red-500">
+                    Smart Matcher
+                  </p>
+                  <h2 className="text-xl sm:text-2xl font-extrabold text-white tracking-tight">
+                    Not sure what to watch next?
+                  </h2>
+                  <p className="text-xs sm:text-sm text-zinc-400 leading-relaxed">
+                    Tell Cinema your mood, genre, and runtime — get tailored movie, series, anime, or K-drama picks right away.
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => navigate('/pick')}
+                  className="px-6 py-3 rounded-full btn-cinema-red text-white text-xs sm:text-sm font-bold shrink-0 transition hover:scale-[1.03] active:scale-95 cursor-pointer self-start sm:self-center"
+                >
+                  Pick For Me
+                </button>
+              </div>
+            </section>
+          )}
         </div>
       )}
     </div>
