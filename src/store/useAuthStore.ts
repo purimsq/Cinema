@@ -153,6 +153,22 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
       localStorage.removeItem(LOCAL_USER_KEY);
     }
     set({ user });
+    if (user?.uid && auth.currentUser && auth.currentUser.uid === user.uid) {
+      let transitioning = false;
+      try {
+        transitioning = sessionStorage.getItem('cinema_auth_transitioning') === 'true';
+      } catch (e) {}
+      if (!transitioning) {
+        startSocialListeners(user.uid);
+        cloudSync
+          .syncOnLogin(user.uid, {
+            email: user.email,
+            displayName: user.displayName,
+            photoURL: user.photoURL,
+          })
+          .catch(() => {});
+      }
+    }
   },
 
   updateAvatar: async (photoURL: string) => {

@@ -30,6 +30,7 @@ export const InboxDrawer: React.FC = () => {
 
   const [friendEmail, setFriendEmail] = useState('');
   const [submittingFriend, setSubmittingFriend] = useState(false);
+  const [busyPairId, setBusyPairId] = useState<string | null>(null);
   const [lookupMatch, setLookupMatch] = useState<DirectoryProfile | null>(null);
   const [lookingUp, setLookingUp] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
@@ -62,7 +63,14 @@ export const InboxDrawer: React.FC = () => {
   useEffect(() => {
     const clean = friendEmail.trim().toLowerCase();
     const looksLikeEmail = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(clean);
-    if (!looksLikeEmail || clean === user?.email?.toLowerCase()) {
+    const alreadyKnown = friendships.some((f) => {
+      if (!user?.uid) return false;
+      const otherUid = f.users.find((id) => id !== user.uid) || '';
+      const email = (liveProfiles[otherUid]?.email || f.profiles?.[otherUid]?.email || '').toLowerCase();
+      return email === clean;
+    });
+
+    if (!looksLikeEmail || alreadyKnown || clean === user?.email?.toLowerCase()) {
       setLookupMatch(null);
       setLookingUp(false);
       return;
@@ -82,7 +90,7 @@ export const InboxDrawer: React.FC = () => {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [friendEmail, user?.email]);
+  }, [friendEmail, friendships, liveProfiles, user?.uid, user?.email]);
 
   const acceptedFriends = useMemo(() => {
     if (!user?.uid) return [];
@@ -156,9 +164,63 @@ export const InboxDrawer: React.FC = () => {
     }
   };
 
+  const handleRespondRequest = async (
+    pairId: string,
+    action: 'accept' | 'decline',
+    sender: DirectoryProfile
+  ) => {
+    setBusyPairId(pairId);
+    setFeedback(null);
+    const notify = {
+      requesterEmail: sender.email,
+      requesterName: sender.displayName || undefined,
+      responderName: user?.displayName || user?.email || 'Your friend',
+    };
+    try {
+      if (action === 'accept') {
+        await socialService.acceptFriendRequest(pairId, notify);
+      } else {
+        await socialService.declineFriendRequest(pairId, notify);
+      }
+    } catch (err: any) {
+      setFeedback({
+        type: 'err',
+        text: err?.message || `Failed to ${action} friend request.`,
+      });
+    } finally {
+      setBusyPairId(null);
+    }
+  };
+
   const handleAddFriend = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!user?.uid || !friendEmail.trim()) return;
+    const cleanInput = friendEmail.trim().toLowerCase();
+    if (!user?.uid || !cleanInput) return;
+
+    const alreadyFriend = acceptedFriends.find(
+      ({ profile }) => (profile.email || '').toLowerCase() === cleanInput
+    );
+    if (alreadyFriend) {
+      setFeedback({
+        type: 'err',
+        text: `You're already friends with ${alreadyFriend.profile.displayName || cleanInput}.`,
+      });
+      return;
+    }
+
+    const alreadyPending = outgoingRequests.find((req) => {
+      const target = getSenderProfile(req.profiles, req.recipientUid);
+      return (target.email || '').toLowerCase() === cleanInput;
+    });
+    if (alreadyPending) {
+      const target = getSenderProfile(alreadyPending.profiles, alreadyPending.recipientUid);
+      setFeedback({
+        type: 'err',
+        text: `Request already sent to ${target.displayName || cleanInput} — still waiting for them to accept.`,
+      });
+      return;
+    }
+
     setSubmittingFriend(true);
     setFeedback(null);
 
@@ -272,6 +334,16 @@ export const InboxDrawer: React.FC = () => {
         <div className="flex-1 overflow-y-auto px-6 py-4 scrollbar-none">
           {activeTab === 'inbox' ? (
             <div className="divide-y divide-white/8">
+              {feedback && (
+                <p
+                  className={`pb-3 text-xs ${
+                    feedback.type === 'ok' ? 'text-emerald-400' : 'text-red-400'
+                  }`}
+                >
+                  {feedback.text}
+                </p>
+              )}
+
               {/* Incoming Friend Requests */}
               {incomingRequests.map((req) => {
                 const sender = getSenderProfile(req.profiles, req.requesterUid);
@@ -295,15 +367,17 @@ export const InboxDrawer: React.FC = () => {
                     <div className="flex items-center gap-2 shrink-0">
                       <button
                         type="button"
-                        onClick={() => socialService.acceptFriendRequest(req.id)}
-                        className="px-3 py-1 rounded-full bg-white text-black hover:bg-zinc-200 text-[11px] font-semibold transition cursor-pointer"
+                        disabled={busyPairId === req.id}
+                        onClick={() => handleRespondRequest(req.id, 'accept', sender)}
+                        className="px-3 py-1 rounded-full bg-white text-black hover:bg-zinc-200 text-[11px] font-semibold transition cursor-pointer disabled:opacity-50"
                       >
-                        Accept
+                        {busyPairId === req.id ? '...' : 'Accept'}
                       </button>
                       <button
                         type="button"
-                        onClick={() => socialService.removeFriendship(req.id)}
-                        className="px-2.5 py-1 rounded-full text-[11px] font-medium text-zinc-400 hover:text-white transition cursor-pointer"
+                        disabled={busyPairId === req.id}
+                        onClick={() => handleRespondRequest(req.id, 'decline', sender)}
+                        className="px-2.5 py-1 rounded-full text-[11px] font-medium text-zinc-400 hover:text-white transition cursor-pointer disabled:opacity-50"
                       >
                         Decline
                       </button>
@@ -439,38 +513,223 @@ export const InboxDrawer: React.FC = () => {
             </div>
           ) : (
             <div className="space-y-6">
-              {/* Minimal Add Friend Form */}
+              {/* Minimal Add / Search Friend Form */}
               <form onSubmit={handleAddFriend} className="space-y-2.5 pt-1">
                 <label className="block text-xs font-medium text-zinc-400">
                   Add a friend by email
                 </label>
                 <div className="flex items-center gap-2">
                   <input
-                    type="email"
+                    type="text"
                     value={friendEmail}
                     onChange={(e) => setFriendEmail(e.target.value)}
-                    placeholder="friend@email.com"
+                    placeholder="Type a name or friend@email.com..."
                     className="flex-1 px-3.5 py-2 rounded-full bg-white/[0.04] border border-white/12 focus:border-white/35 focus:outline-none text-xs text-white placeholder-zinc-500"
                   />
-                  <button
-                    type="submit"
-                    disabled={submittingFriend || !friendEmail.trim()}
-                    className="px-4 py-2 rounded-full bg-white text-black hover:bg-zinc-200 text-xs font-semibold transition cursor-pointer disabled:opacity-50 shrink-0"
-                  >
-                    {submittingFriend ? 'Sending...' : 'Add'}
-                  </button>
+                  {(() => {
+                    const cleanQ = friendEmail.trim().toLowerCase();
+                    const isExistingEmail =
+                      acceptedFriends.some(
+                        (f) => (f.profile.email || '').toLowerCase() === cleanQ
+                      ) ||
+                      outgoingRequests.some(
+                        (r) =>
+                          (getSenderProfile(r.profiles, r.recipientUid).email || '').toLowerCase() ===
+                          cleanQ
+                      ) ||
+                      incomingRequests.some(
+                        (r) =>
+                          (getSenderProfile(r.profiles, r.requesterUid).email || '').toLowerCase() ===
+                          cleanQ
+                      );
+
+                    return (
+                      friendEmail.includes('@') &&
+                      !isExistingEmail && (
+                        <button
+                          type="submit"
+                          disabled={submittingFriend || !friendEmail.trim()}
+                          className="px-4 py-2 rounded-full bg-white text-black hover:bg-zinc-200 text-xs font-semibold transition cursor-pointer disabled:opacity-50 shrink-0"
+                        >
+                          {submittingFriend ? 'Sending...' : 'Add'}
+                        </button>
+                      )
+                    );
+                  })()}
                 </div>
 
-                {/* Live contact preview row (Gmail-style) when typing an email */}
-                {(lookingUp || lookupMatch) && (
-                  <div className="rounded-xl bg-[#12121b] border border-white/12 px-3 py-2 flex items-center justify-between gap-3">
-                    {lookingUp ? (
-                      <span className="text-xs text-zinc-400">
-                        Checking {friendEmail.trim()}...
-                      </span>
-                    ) : (
-                      lookupMatch && (
-                        <>
+                {(() => {
+                  const cleanQ = friendEmail.trim().toLowerCase();
+                  if (!cleanQ) return null;
+                  const exactPending = outgoingRequests.find(
+                    (r) =>
+                      (getSenderProfile(r.profiles, r.recipientUid).email || '').toLowerCase() ===
+                      cleanQ
+                  );
+                  if (exactPending) {
+                    const target = getSenderProfile(exactPending.profiles, exactPending.recipientUid);
+                    return (
+                      <p className="text-[11px] text-amber-300/90">
+                        Still waiting for {target.displayName || cleanQ} to accept your request.
+                      </p>
+                    );
+                  }
+                  const exactAccepted = acceptedFriends.find(
+                    (f) => (f.profile.email || '').toLowerCase() === cleanQ
+                  );
+                  if (exactAccepted) {
+                    return (
+                      <p className="text-[11px] text-emerald-400">
+                        Already friends with {exactAccepted.profile.displayName || cleanQ}.
+                      </p>
+                    );
+                  }
+                  return null;
+                })()}
+
+                {/* Live suggestions when typing: shows existing Friend badge, Pending, Accept, or Connect */}
+                {(() => {
+                  const q = friendEmail.trim().toLowerCase();
+                  if (!q) return null;
+                  const matchedAccepted = acceptedFriends.filter(
+                    ({ profile }) =>
+                      (profile.displayName || '').toLowerCase().includes(q) ||
+                      (profile.email || '').toLowerCase().includes(q)
+                  );
+                  const matchedIncoming = incomingRequests.filter((req) => {
+                    const p = getSenderProfile(req.profiles, req.requesterUid);
+                    return (
+                      (p.displayName || '').toLowerCase().includes(q) ||
+                      (p.email || '').toLowerCase().includes(q)
+                    );
+                  });
+                  const matchedOutgoing = outgoingRequests.filter((req) => {
+                    const p = getSenderProfile(req.profiles, req.recipientUid);
+                    return (
+                      (p.displayName || '').toLowerCase().includes(q) ||
+                      (p.email || '').toLowerCase().includes(q)
+                    );
+                  });
+
+                  const hasAny =
+                    matchedAccepted.length > 0 ||
+                    matchedIncoming.length > 0 ||
+                    matchedOutgoing.length > 0 ||
+                    lookingUp ||
+                    Boolean(lookupMatch);
+
+                  if (!hasAny) return null;
+
+                  return (
+                    <div className="rounded-xl bg-[#12121b] border border-white/12 divide-y divide-white/[0.06] max-h-44 overflow-y-auto custom-scrollbar">
+                      {matchedAccepted.map(({ pairId, profile }) => (
+                        <div
+                          key={pairId}
+                          className="px-3 py-2 flex items-center justify-between gap-3"
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <img
+                              src={resolveAvatarUrl(profile.photoURL)}
+                              alt={profile.displayName || profile.email}
+                              className="w-7 h-7 rounded-full object-cover ring-1 ring-white/15 shrink-0"
+                            />
+                            <div className="min-w-0">
+                              <p className="text-xs font-semibold text-white truncate">
+                                {profile.displayName || profile.email}
+                              </p>
+                              {profile.email && (
+                                <p className="text-[11px] text-zinc-400 truncate">
+                                  {profile.email}
+                                </p>
+                              )}
+                            </div>
+                          </div>
+                          <span className="px-2 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/25 text-[10px] font-semibold text-emerald-400 shrink-0">
+                            Friend
+                          </span>
+                        </div>
+                      ))}
+
+                      {matchedIncoming.map((req) => {
+                        const sender = getSenderProfile(req.profiles, req.requesterUid);
+                        return (
+                          <div
+                            key={req.id}
+                            className="px-3 py-2 flex items-center justify-between gap-3"
+                          >
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <img
+                                src={resolveAvatarUrl(sender.photoURL)}
+                                alt={sender.displayName || sender.email}
+                                className="w-7 h-7 rounded-full object-cover ring-1 ring-white/15 shrink-0"
+                              />
+                              <div className="min-w-0">
+                                <p className="text-xs font-semibold text-white truncate">
+                                  {sender.displayName || sender.email}
+                                </p>
+                                <p className="text-[11px] text-zinc-400 truncate">
+                                  {sender.email}
+                                </p>
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              disabled={busyPairId === req.id}
+                              onClick={() => handleRespondRequest(req.id, 'accept', sender)}
+                              className="px-3 py-1 rounded-full bg-white text-black hover:bg-zinc-200 text-[11px] font-semibold transition cursor-pointer shrink-0 disabled:opacity-50"
+                            >
+                              {busyPairId === req.id ? '...' : 'Accept'}
+                            </button>
+                          </div>
+                        );
+                      })}
+
+                      {matchedOutgoing.map((req) => {
+                        const target = getSenderProfile(req.profiles, req.recipientUid);
+                        return (
+                          <div
+                            key={req.id}
+                            className="px-3 py-2 flex items-center justify-between gap-3"
+                          >
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <img
+                                src={resolveAvatarUrl(target.photoURL)}
+                                alt={target.displayName || target.email}
+                                className="w-7 h-7 rounded-full object-cover ring-1 ring-white/15 shrink-0"
+                              />
+                              <div className="min-w-0">
+                                <p className="text-xs font-semibold text-white truncate">
+                                  {target.displayName || target.email}
+                                </p>
+                                <p className="text-[11px] text-zinc-400 truncate">
+                                  {target.email}
+                                </p>
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-2.5 shrink-0">
+                              <span className="px-2 py-0.5 rounded-full bg-amber-500/10 border border-amber-500/25 text-[10px] font-semibold text-amber-300">
+                                Still waiting
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => socialService.removeFriendship(req.id)}
+                                className="text-[11px] text-zinc-500 hover:text-white transition cursor-pointer"
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+
+                      {lookingUp && (
+                        <div className="px-3 py-2 text-xs text-zinc-400">
+                          Checking {friendEmail.trim()}...
+                        </div>
+                      )}
+
+                      {!lookingUp && lookupMatch && (
+                        <div className="px-3 py-2 flex items-center justify-between gap-3">
                           <div className="flex items-center gap-2.5 min-w-0">
                             <img
                               src={resolveAvatarUrl(lookupMatch.photoURL)}
@@ -489,15 +748,15 @@ export const InboxDrawer: React.FC = () => {
                           <button
                             type="submit"
                             disabled={submittingFriend}
-                            className="px-3 py-1 rounded-full bg-white/[0.1] hover:bg-white/[0.2] text-white text-[11px] font-semibold transition cursor-pointer shrink-0"
+                            className="px-3 py-1 rounded-full bg-white text-black hover:bg-zinc-200 text-[11px] font-semibold transition cursor-pointer shrink-0"
                           >
-                            Connect
+                            Add friend
                           </button>
-                        </>
-                      )
-                    )}
-                  </div>
-                )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
 
                 {feedback && (
                   <p

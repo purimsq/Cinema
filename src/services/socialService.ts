@@ -19,6 +19,7 @@ import {
 } from '../types/social';
 import { toPortableAvatarUrl } from '../utils/avatars';
 import { getImageUrl } from './tmdb';
+import { otpService } from './otpService';
 
 export function pairDocId(uidA: string, uidB: string): string {
   return uidA < uidB ? `${uidA}_${uidB}` : `${uidB}_${uidA}`;
@@ -114,7 +115,7 @@ export const socialService = {
         {
           uid: profile.uid,
           email: cleanEmail,
-          displayName: profile.displayName || cleanEmail.split('@')[0],
+          displayName: (profile.displayName || cleanEmail.split('@')[0]).slice(0, 120),
           photoURL: sanitizePhotoUrl(profile.photoURL),
           updatedAt: serverTimestamp(),
         },
@@ -162,13 +163,23 @@ export const socialService = {
       }
       if (existing.status === 'pending') {
         if (existing.requesterUid === currentUser.uid) {
-          throw new Error('Friend request already sent.');
+          throw new Error('Friend request already sent. Still waiting for them to accept.');
         }
         // Incoming request from target already exists — accept immediately
         await updateDoc(pairRef, {
           status: 'accepted',
           updatedAt: serverTimestamp(),
         });
+        if (target.email) {
+          otpService
+            .sendFriendStatusEmail({
+              toEmail: target.email,
+              requesterName: target.displayName || '',
+              responderName: currentUser.displayName || currentUser.email || 'Your friend',
+              status: 'accepted',
+            })
+            .catch(() => {});
+        }
         return {
           autoAccepted: true,
           targetName: target.displayName || target.email,
@@ -190,13 +201,13 @@ export const socialService = {
         [currentUser.uid]: {
           uid: currentUser.uid,
           email: (currentUser.email || '').toLowerCase(),
-          displayName: currentUser.displayName || 'Cinema Member',
+          displayName: (currentUser.displayName || 'Cinema Member').slice(0, 120),
           photoURL: sanitizePhotoUrl(currentUser.photoURL),
         },
         [target.uid]: {
           uid: target.uid,
           email: target.email,
-          displayName: target.displayName || target.email.split('@')[0],
+          displayName: (target.displayName || target.email.split('@')[0]).slice(0, 120),
           photoURL: sanitizePhotoUrl(target.photoURL),
         },
       },
@@ -204,17 +215,58 @@ export const socialService = {
       updatedAt: serverTimestamp(),
     });
 
+    if (target.email) {
+      otpService
+        .sendFriendStatusEmail({
+          toEmail: target.email,
+          requesterName: target.displayName || '',
+          responderName: currentUser.displayName || currentUser.email || 'A Cinema member',
+          status: 'requested',
+        })
+        .catch(() => {});
+    }
+
     return {
       autoAccepted: false,
       targetName: target.displayName || target.email,
     };
   },
 
-  async acceptFriendRequest(pairId: string): Promise<void> {
+  async acceptFriendRequest(
+    pairId: string,
+    notify?: { requesterEmail?: string; requesterName?: string; responderName?: string }
+  ): Promise<void> {
     await updateDoc(doc(db, 'friendships', pairId), {
       status: 'accepted',
       updatedAt: serverTimestamp(),
     });
+    if (notify?.requesterEmail) {
+      otpService
+        .sendFriendStatusEmail({
+          toEmail: notify.requesterEmail,
+          requesterName: notify.requesterName,
+          responderName: notify.responderName || 'Your friend',
+          status: 'accepted',
+        })
+        .catch(() => {});
+    }
+  },
+
+  async declineFriendRequest(
+    pairId: string,
+    notify?: { requesterEmail?: string; requesterName?: string; responderName?: string }
+  ): Promise<void> {
+    await deleteDoc(doc(db, 'friendships', pairId));
+    if (notify?.requesterEmail) {
+      otpService
+        .sendFriendStatusEmail({
+          toEmail: notify.requesterEmail,
+          requesterName: notify.requesterName,
+          responderName: notify.responderName || 'Your friend',
+          status: 'declined',
+        })
+        .catch(() => {});
+    }
   },
 
   async removeFriendship(pairId: string): Promise<void> {
@@ -237,9 +289,14 @@ export const socialService = {
       throw new Error('Select at least one friend.');
     }
 
+    const numericId = Math.trunc(Number(mediaItem.id));
+    if (!Number.isFinite(numericId) || numericId <= 0) {
+      throw new Error('Invalid title ID for suggestion.');
+    }
+
     const note = rawNote.trim().slice(0, 240);
     const snapshot: SuggestedMediaSnapshot = {
-      id: Math.trunc(Number(mediaItem.id)),
+      id: numericId,
       mediaType: mediaItem.mediaType || 'movie',
       title: (mediaItem.title || 'Untitled').slice(0, 300),
       posterPath: getImageUrl(mediaItem.posterPath, 'w500').slice(0, 1024),
@@ -247,23 +304,35 @@ export const socialService = {
         ? getImageUrl(mediaItem.backdropPath, 'original').slice(0, 1024)
         : '',
       releaseDate: (mediaItem.releaseDate || '').slice(0, 32),
-      voteAverage: typeof mediaItem.voteAverage === 'number' ? mediaItem.voteAverage : 0,
+      voteAverage:
+        typeof mediaItem.voteAverage === 'number' && Number.isFinite(mediaItem.voteAverage)
+          ? mediaItem.voteAverage
+          : 0,
     };
 
-    await Promise.all(
-      recipientUids.map((toUid) =>
-        addDoc(collection(db, 'suggestions'), {
-          fromUid: sender.uid,
-          fromName: (sender.displayName || sender.email || 'Friend').slice(0, 120),
-          fromPhoto: sanitizePhotoUrl(sender.photoURL),
-          toUid,
-          media: snapshot,
-          note,
-          seen: false,
-          createdAt: serverTimestamp(),
-        })
-      )
-    );
+    try {
+      await Promise.all(
+        recipientUids.map((toUid) =>
+          addDoc(collection(db, 'suggestions'), {
+            fromUid: sender.uid,
+            fromName: (sender.displayName || sender.email || 'Friend').slice(0, 120),
+            fromPhoto: sanitizePhotoUrl(sender.photoURL),
+            toUid,
+            media: snapshot,
+            note,
+            seen: false,
+            createdAt: serverTimestamp(),
+          })
+        )
+      );
+    } catch (err: any) {
+      if (err?.code === 'permission-denied') {
+        throw new Error(
+          'Could not send suggestion — make sure your friend accepted the request and Firestore rules are published.'
+        );
+      }
+      throw err;
+    }
 
     return recipientUids.length;
   },

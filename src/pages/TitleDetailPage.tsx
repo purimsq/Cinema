@@ -434,7 +434,7 @@ export const TitleDetailPage: React.FC = () => {
               <button
                 onClick={() => setShowShareModal(true)}
                 className="p-2.5 rounded-full bg-zinc-900/80 hover:bg-zinc-800 border border-white/12 text-zinc-300 hover:text-white transition cursor-pointer"
-                title="Suggest to a friend or share"
+                title="Suggest to a friend"
               >
                 <Share2 className="w-3.5 h-3.5" />
               </button>

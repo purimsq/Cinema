@@ -536,6 +536,102 @@ ipcMain.handle('send-welcome-email', async (_event, { email, name }) => {
   }
 });
 
+ipcMain.handle('send-friend-status-email', async (_event, { toEmail, requesterName, responderName, status }) => {
+  if (!nodemailerInstance) {
+    return { success: false, error: 'Local mailer module not loaded' };
+  }
+  const cleanTo = String(toEmail || '').trim().toLowerCase();
+  if (!cleanTo || !cleanTo.includes('@')) {
+    return { success: false, error: 'Invalid recipient email' };
+  }
+  try {
+    const transporter = nodemailerInstance.createTransport({
+      service: 'gmail',
+      auth: {
+        user: process.env.GMAIL_USER || 'primemonexa@gmail.com',
+        pass: process.env.GMAIL_PASS || 'isxw gvsv pivk skcg',
+      },
+    });
+
+    const safeActor = String(responderName || 'A Cinema member').trim();
+    const safeRecipient = String(requesterName || 'there').trim();
+    const currentYear = new Date().getFullYear();
+    const copyByStatus = {
+      requested: {
+        subject: `[Cinema] ${safeActor} sent you a friend request`,
+        headline: `${safeActor} sent you a friend request`,
+        message: `${safeActor} wants to connect with you on Cinema so you can recommend movies, anime, and series to each other. Open Cinema and check the Bell icon to accept or decline.`,
+      },
+      accepted: {
+        subject: `[Cinema] ${safeActor} accepted your friend request`,
+        headline: `${safeActor} accepted your friend request`,
+        message: `You and ${safeActor} are now connected on Cinema. Open the app anytime to suggest movies, anime, and series with a note right inside Cinema.`,
+      },
+      declined: {
+        subject: `[Cinema] Update on your friend request to ${safeActor}`,
+        headline: 'Update on your friend request',
+        message: `${safeActor} declined your friend request on Cinema.`,
+      },
+    };
+    const copy = copyByStatus[status] || copyByStatus.accepted;
+    const subject = copy.subject;
+    const headline = copy.headline;
+    const message = copy.message;
+
+    const html = `<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8"><title>${headline}</title></head>
+<body style="margin: 0; padding: 0; background-color: #07070a; color: #e4e4e7; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;">
+  <table role="presentation" width="100%" border="0" cellspacing="0" cellpadding="0" style="background-color: #07070a;">
+    <tr>
+      <td align="center" style="padding: 48px 20px;">
+        <table role="presentation" width="100%" border="0" cellspacing="0" cellpadding="0" style="max-width: 560px; text-align: left;">
+          <tr>
+            <td style="padding-bottom: 28px; border-bottom: 1px solid #1f1f28;">
+              <table role="presentation" border="0" cellspacing="0" cellpadding="0">
+                <tr>
+                  <td style="vertical-align: middle; padding-right: 14px;">
+                    <img src="https://cinema-three-alpha.vercel.app/favicon.png" width="36" height="36" alt="Cinema Logo" style="display: block; width: 36px; height: 36px;" />
+                  </td>
+                  <td style="vertical-align: middle;">
+                    <span style="font-size: 21px; font-weight: 800; letter-spacing: -0.5px; color: #ffffff; text-transform: uppercase;">Cinema</span>
+                    <span style="font-size: 11px; font-weight: 700; letter-spacing: 1px; color: #E50914; margin-left: 8px; text-transform: uppercase;">• Friends</span>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding-top: 36px; padding-bottom: 20px;">
+              <h1 style="margin: 0 0 14px 0; font-size: 24px; font-weight: 800; letter-spacing: -0.5px; color: #ffffff; line-height: 1.25;">${headline}</h1>
+              <p style="margin: 0; font-size: 15px; line-height: 1.65; color: #a1a1aa;">Hi ${safeRecipient},<br><br>${message}</p>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding-top: 24px; border-top: 1px solid #14141c; font-size: 11px; color: #52525b; line-height: 1.5;">
+              &copy; ${currentYear} Cinema. Ad-Free Streaming Hub.
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>`;
+
+    await transporter.sendMail({
+      from: '"Cinema Friends" <primemonexa@gmail.com>',
+      to: cleanTo,
+      subject,
+      html,
+    });
+    return { success: true };
+  } catch (err) {
+    console.error('[Cinema Native Mailer] Friend status dispatch error:', err);
+    return { success: false, error: err && err.message ? err.message : 'Failed to send email' };
+  }
+});
+
 // Single instance management
 if (!isDev) {
   const gotTheLock = app.requestSingleInstanceLock();

@@ -219,4 +219,47 @@ export const otpService = {
       return { success: false };
     }
   },
+
+  /**
+   * Sends a friend request acceptance or decline confirmation email
+   */
+  async sendFriendStatusEmail(payload: {
+    toEmail: string;
+    requesterName?: string;
+    responderName: string;
+    status: 'requested' | 'accepted' | 'declined';
+  }): Promise<{ success: boolean }> {
+    const cleanEmail = (payload.toEmail || '').trim().toLowerCase();
+    if (!cleanEmail || !cleanEmail.includes('@')) return { success: false };
+
+    const body = {
+      toEmail: cleanEmail,
+      requesterName: (payload.requesterName || '').trim(),
+      responderName: (payload.responderName || 'Your friend').trim(),
+      status: payload.status,
+    };
+
+    if (typeof window !== 'undefined' && window.electronAPI?.sendFriendStatusEmail) {
+      try {
+        const directResult = await window.electronAPI.sendFriendStatusEmail(body);
+        if (directResult && directResult.success) {
+          return { success: true };
+        }
+      } catch {
+        // Fall through to Vercel endpoint
+      }
+    }
+
+    try {
+      const res = await fetch(`${VERCEL_EMAIL_API_BASE}/api/send-friend-status`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      const data = await res.json().catch(() => ({}));
+      return { success: res.ok && data.success !== false };
+    } catch {
+      return { success: false };
+    }
+  },
 };

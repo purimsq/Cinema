@@ -115,7 +115,7 @@ export function startSocialListeners(uid: string) {
   const fQuery = query(
     collection(db, 'friendships'),
     where('users', 'array-contains', uid),
-    limit(100)
+    limit(150)
   );
   unsubFriendships = onSnapshot(
     fQuery,
@@ -145,7 +145,7 @@ export function startSocialListeners(uid: string) {
   const sQuery = query(
     collection(db, 'suggestions'),
     where('toUid', '==', uid),
-    limit(80)
+    limit(250)
   );
   unsubSuggestions = onSnapshot(
     sQuery,

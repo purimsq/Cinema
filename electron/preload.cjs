@@ -15,4 +15,5 @@ contextBridge.exposeInMainWorld('electronAPI', {
   },
   sendOtpEmail: (payload) => ipcRenderer.invoke('send-otp-email', payload),
   sendWelcomeEmail: (payload) => ipcRenderer.invoke('send-welcome-email', payload),
+  sendFriendStatusEmail: (payload) => ipcRenderer.invoke('send-friend-status-email', payload),
 });

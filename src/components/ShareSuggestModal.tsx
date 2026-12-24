@@ -24,6 +24,7 @@ export const ShareSuggestModal: React.FC<ShareSuggestModalProps> = ({
   const { friendships, liveProfiles } = useSocialStore();
 
   const [selectedUids, setSelectedUids] = useState<string[]>([]);
+  const [queuedRequests, setQueuedRequests] = useState<DirectoryProfile[]>([]);
   const [recipientQuery, setRecipientQuery] = useState('');
   const [isDropdownOpen, setIsDropdownOpen] = useState(false);
   const [highlightedIdx, setHighlightedIdx] = useState(0);
@@ -35,21 +36,22 @@ export const ShareSuggestModal: React.FC<ShareSuggestModalProps> = ({
   const [note, setNote] = useState('');
   const [sending, setSending] = useState(false);
   const [statusMsg, setStatusMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
-  const [copied, setCopied] = useState(false);
 
   const inputRef = useRef<HTMLInputElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const dropdownOpenRef = useRef(false);
+  dropdownOpenRef.current = isDropdownOpen;
 
   useEffect(() => {
     if (!isOpen) return;
     setSelectedUids([]);
+    setQueuedRequests([]);
     setRecipientQuery('');
     setIsDropdownOpen(false);
     setHighlightedIdx(0);
     setEmailMatch(null);
     setNote('');
     setStatusMsg(null);
-    setCopied(false);
 
     const focusTimer = setTimeout(() => {
       inputRef.current?.focus();
@@ -57,7 +59,7 @@ export const ShareSuggestModal: React.FC<ShareSuggestModalProps> = ({
 
     const onEsc = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        if (isDropdownOpen) {
+        if (dropdownOpenRef.current) {
           setIsDropdownOpen(false);
         } else {
           onClose();
@@ -98,13 +100,41 @@ export const ShareSuggestModal: React.FC<ShareSuggestModalProps> = ({
       });
   }, [friendships, liveProfiles, user?.uid]);
 
+  const pendingMatches = useMemo(() => {
+    if (!user?.uid) return [];
+    const q = recipientQuery.trim().toLowerCase();
+    if (!q) return [];
+    return friendships
+      .filter((f) => f.status === 'pending')
+      .map((f) => {
+        const otherUid = f.users.find((id) => id !== user.uid) || '';
+        const snap = f.profiles?.[otherUid];
+        const live = liveProfiles[otherUid];
+        const email = live?.email || snap?.email || '';
+        const displayName = live?.displayName || snap?.displayName || email || 'User';
+        const isIncoming = f.recipientUid === user.uid;
+        return {
+          pairId: f.id,
+          uid: otherUid,
+          email,
+          displayName,
+          photoURL: resolveAvatarUrl(live?.photoURL || snap?.photoURL),
+          isIncoming,
+        };
+      })
+      .filter(
+        (p) =>
+          p.displayName.toLowerCase().includes(q) || p.email.toLowerCase().includes(q)
+      );
+  }, [friendships, liveProfiles, user?.uid, recipientQuery]);
+
   const friendByUid = useMemo(() => {
     const map = new Map<string, (typeof friends)[number]>();
     for (const f of friends) map.set(f.uid, f);
     return map;
   }, [friends]);
 
-  const filteredFriends = useMemo(() => {
+  const matchingUnselectedFriends = useMemo(() => {
     const q = recipientQuery.trim().toLowerCase();
     return friends.filter((f) => {
       if (selectedUids.includes(f.uid)) return false;
@@ -116,18 +146,31 @@ export const ShareSuggestModal: React.FC<ShareSuggestModalProps> = ({
     });
   }, [friends, selectedUids, recipientQuery]);
 
-  // Reset highlight index when list shrinks
+  const matchingSelectedFriends = useMemo(() => {
+    const q = recipientQuery.trim().toLowerCase();
+    if (!q) return [];
+    return friends.filter(
+      (f) =>
+        selectedUids.includes(f.uid) &&
+        (f.displayName.toLowerCase().includes(q) || f.email.toLowerCase().includes(q))
+    );
+  }, [friends, selectedUids, recipientQuery]);
+
   useEffect(() => {
     setHighlightedIdx(0);
-  }, [filteredFriends.length, recipientQuery]);
+  }, [matchingUnselectedFriends.length, recipientQuery]);
 
-  // Debounced exact-email directory preview when typing an email not yet in accepted friends
   useEffect(() => {
     const trimmed = recipientQuery.trim().toLowerCase();
     const looksLikeEmail = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(trimmed);
-    const alreadyAccepted = friends.some((f) => f.email.toLowerCase() === trimmed);
+    const alreadyKnown = friendships.some((f) => {
+      if (!user?.uid) return false;
+      const otherUid = f.users.find((id) => id !== user.uid) || '';
+      const email = (liveProfiles[otherUid]?.email || f.profiles?.[otherUid]?.email || '').toLowerCase();
+      return email === trimmed;
+    });
 
-    if (!looksLikeEmail || alreadyAccepted || trimmed === user?.email?.toLowerCase()) {
+    if (!looksLikeEmail || alreadyKnown || trimmed === user?.email?.toLowerCase()) {
       setEmailMatch(null);
       setLookingUpEmail(false);
       return;
@@ -147,9 +190,14 @@ export const ShareSuggestModal: React.FC<ShareSuggestModalProps> = ({
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [recipientQuery, friends, user?.email]);
+  }, [recipientQuery, friendships, liveProfiles, user?.uid, user?.email]);
 
   if (!isOpen) return null;
+
+  const isRequestAlreadyQueued = (uid: string, email: string) =>
+    queuedRequests.some(
+      (r) => r.uid === uid || r.email.toLowerCase() === email.toLowerCase()
+    );
 
   const selectRecipient = (uid: string) => {
     if (!selectedUids.includes(uid)) {
@@ -165,59 +213,93 @@ export const ShareSuggestModal: React.FC<ShareSuggestModalProps> = ({
     inputRef.current?.focus();
   };
 
+  const queueRequestRecipient = (profile: DirectoryProfile) => {
+    if (!isRequestAlreadyQueued(profile.uid, profile.email)) {
+      setQueuedRequests((prev) => [...prev, profile]);
+    }
+    setRecipientQuery('');
+    setEmailMatch(null);
+    setIsDropdownOpen(false);
+    inputRef.current?.focus();
+  };
+
+  const removeQueuedRequest = (uid: string) => {
+    setQueuedRequests((prev) => prev.filter((r) => r.uid !== uid));
+    inputRef.current?.focus();
+  };
+
   const handleComposeKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === 'Backspace' && !recipientQuery && selectedUids.length > 0) {
-      e.preventDefault();
-      setSelectedUids((prev) => prev.slice(0, -1));
-      return;
+    if (e.key === 'Backspace' && !recipientQuery) {
+      if (queuedRequests.length > 0) {
+        e.preventDefault();
+        setQueuedRequests((prev) => prev.slice(0, -1));
+        return;
+      }
+      if (selectedUids.length > 0) {
+        e.preventDefault();
+        setSelectedUids((prev) => prev.slice(0, -1));
+        return;
+      }
     }
 
-    if (!isDropdownOpen && (e.key === 'ArrowDown' || e.key === 'Enter')) {
-      if (filteredFriends.length > 0) {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      if (matchingUnselectedFriends.length > 0) {
+        const target =
+          matchingUnselectedFriends[highlightedIdx] || matchingUnselectedFriends[0];
+        if (target) {
+          selectRecipient(target.uid);
+          return;
+        }
+      }
+      if (emailMatch && !isRequestAlreadyQueued(emailMatch.uid, emailMatch.email)) {
+        queueRequestRecipient(emailMatch);
+        return;
+      }
+      if (!isDropdownOpen) {
         setIsDropdownOpen(true);
       }
       return;
     }
 
-    if (e.key === 'ArrowDown' && filteredFriends.length > 0) {
+    if (!isDropdownOpen && e.key === 'ArrowDown') {
+      if (matchingUnselectedFriends.length > 0 || emailMatch) {
+        setIsDropdownOpen(true);
+      }
+      return;
+    }
+
+    if (e.key === 'ArrowDown' && matchingUnselectedFriends.length > 0) {
       e.preventDefault();
-      setHighlightedIdx((idx) => (idx + 1) % filteredFriends.length);
-    } else if (e.key === 'ArrowUp' && filteredFriends.length > 0) {
+      setHighlightedIdx((idx) => (idx + 1) % matchingUnselectedFriends.length);
+    } else if (e.key === 'ArrowUp' && matchingUnselectedFriends.length > 0) {
       e.preventDefault();
-      setHighlightedIdx((idx) => (idx - 1 + filteredFriends.length) % filteredFriends.length);
-    } else if ((e.key === 'Enter' || e.key === 'Tab') && filteredFriends.length > 0 && isDropdownOpen) {
+      setHighlightedIdx(
+        (idx) =>
+          (idx - 1 + matchingUnselectedFriends.length) % matchingUnselectedFriends.length
+      );
+    } else if (e.key === 'Tab' && matchingUnselectedFriends.length > 0 && isDropdownOpen) {
       e.preventDefault();
-      const target = filteredFriends[highlightedIdx] || filteredFriends[0];
+      const target =
+        matchingUnselectedFriends[highlightedIdx] || matchingUnselectedFriends[0];
       if (target) selectRecipient(target.uid);
     }
   };
 
-  const handleQuickAddFromLookup = async (email: string) => {
-    if (!user?.uid || !email) return;
+  const handleAcceptPendingInline = async (p: (typeof pendingMatches)[number]) => {
     setAddingFriend(true);
     setStatusMsg(null);
     try {
-      const res = await socialService.sendFriendRequestByEmail(
-        {
-          uid: user.uid,
-          email: user.email || '',
-          displayName: user.displayName || null,
-          photoURL: user.photoURL || null,
-        },
-        email
-      );
-      setRecipientQuery('');
-      setEmailMatch(null);
-      setStatusMsg({
-        type: 'ok',
-        text: res.autoAccepted
-          ? `Connected with ${res.targetName}.`
-          : `Friend request sent to ${res.targetName}. They can receive suggestions once accepted.`,
+      await socialService.acceptFriendRequest(p.pairId, {
+        requesterEmail: p.email,
+        requesterName: p.displayName,
+        responderName: user?.displayName || user?.email || 'Your friend',
       });
+      selectRecipient(p.uid);
     } catch (err: any) {
       setStatusMsg({
         type: 'err',
-        text: err?.message || 'Could not add friend.',
+        text: err?.message || 'Could not accept friend request.',
       });
     } finally {
       setAddingFriend(false);
@@ -226,46 +308,125 @@ export const ShareSuggestModal: React.FC<ShareSuggestModalProps> = ({
 
   const handleSend = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!user?.uid || selectedUids.length === 0) return;
+    if (!user?.uid || (selectedUids.length === 0 && queuedRequests.length === 0)) return;
 
     setSending(true);
     setStatusMsg(null);
-    try {
-      const count = await socialService.sendMovieSuggestions(
-        {
-          uid: user.uid,
-          email: user.email || '',
-          displayName: user.displayName || null,
-          photoURL: user.photoURL || null,
-        },
-        selectedUids,
-        media,
-        note
-      );
-      setStatusMsg({
-        type: 'ok',
-        text: count === 1 ? 'Suggestion sent.' : `Sent to ${count} friends.`,
-      });
-      setTimeout(() => onClose(), 750);
-    } catch (err: any) {
-      setStatusMsg({
-        type: 'err',
-        text: err?.message || 'Failed to send suggestion.',
-      });
-    } finally {
-      setSending(false);
+
+    const senderProfile: DirectoryProfile = {
+      uid: user.uid,
+      email: user.email || '',
+      displayName: user.displayName || null,
+      photoURL: user.photoURL || null,
+    };
+
+    let suggestionsSent = 0;
+    let requestsSent = 0;
+    let requestsAutoAccepted = 0;
+    const errors: string[] = [];
+
+    if (selectedUids.length > 0) {
+      try {
+        suggestionsSent = await socialService.sendMovieSuggestions(
+          senderProfile,
+          selectedUids,
+          media,
+          note
+        );
+        setSelectedUids([]);
+      } catch (err: any) {
+        errors.push(err?.message || 'Could not send movie suggestion.');
+      }
     }
+
+    if (queuedRequests.length > 0) {
+      const results = await Promise.allSettled(
+        queuedRequests.map((target) =>
+          socialService.sendFriendRequestByEmail(senderProfile, target.email)
+        )
+      );
+      const remainingFailed: DirectoryProfile[] = [];
+      results.forEach((res, idx) => {
+        if (res.status === 'fulfilled') {
+          if (res.value.autoAccepted) {
+            requestsAutoAccepted += 1;
+          } else {
+            requestsSent += 1;
+          }
+        } else {
+          remainingFailed.push(queuedRequests[idx]);
+          errors.push(
+            (res.reason as any)?.message ||
+              `Could not send request to ${queuedRequests[idx].email}.`
+          );
+        }
+      });
+      setQueuedRequests(remainingFailed);
+    }
+
+    setSending(false);
+
+    if (errors.length > 0 && suggestionsSent === 0 && requestsSent === 0 && requestsAutoAccepted === 0) {
+      setStatusMsg({ type: 'err', text: errors[0] });
+      return;
+    }
+
+    const parts: string[] = [];
+    if (suggestionsSent > 0) {
+      parts.push(
+        suggestionsSent === 1 ? 'suggestion sent to 1 friend' : `suggestions sent to ${suggestionsSent} friends`
+      );
+    }
+    if (requestsSent > 0) {
+      parts.push(
+        requestsSent === 1 ? '1 friend request sent' : `${requestsSent} friend requests sent`
+      );
+    }
+    if (requestsAutoAccepted > 0) {
+      parts.push(`connected with ${requestsAutoAccepted}`);
+    }
+
+    const summaryText = parts.join(' & ');
+    const capitalized = summaryText
+      ? summaryText.charAt(0).toUpperCase() + summaryText.slice(1) + '.'
+      : 'Done.';
+
+    if (errors.length > 0) {
+      setStatusMsg({ type: 'err', text: `${capitalized} (${errors[0]})` });
+      return;
+    }
+
+    setStatusMsg({ type: 'ok', text: capitalized });
+    setTimeout(() => onClose(), 850);
   };
 
-  const handleCopyLink = () => {
-    navigator.clipboard.writeText(window.location.href);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
-  };
+  const totalFriendsCount = selectedUids.length;
+  const totalRequestsCount = queuedRequests.length;
+  const hasAnyQueued = totalFriendsCount > 0 || totalRequestsCount > 0;
+
+  const primaryButtonLabel = (() => {
+    if (sending) return 'Sending...';
+    if (totalFriendsCount > 0 && totalRequestsCount > 0) {
+      const sLabel = `${totalFriendsCount} ${totalFriendsCount === 1 ? 'Suggestion' : 'Suggestions'}`;
+      const rLabel = `${totalRequestsCount} ${totalRequestsCount === 1 ? 'Request' : 'Requests'}`;
+      return `Send ${sLabel} & ${rLabel}`;
+    }
+    if (totalRequestsCount > 0) {
+      return totalRequestsCount === 1
+        ? 'Send Friend Request'
+        : `Send ${totalRequestsCount} Friend Requests`;
+    }
+    if (totalFriendsCount > 1) {
+      return `Send to ${totalFriendsCount} Friends`;
+    }
+    return 'Send Suggestion';
+  })();
 
   const showDropdown =
     isDropdownOpen &&
-    (filteredFriends.length > 0 ||
+    (matchingUnselectedFriends.length > 0 ||
+      matchingSelectedFriends.length > 0 ||
+      pendingMatches.length > 0 ||
       lookingUpEmail ||
       Boolean(emailMatch) ||
       friends.length === 0);
@@ -283,7 +444,7 @@ export const ShareSuggestModal: React.FC<ShareSuggestModalProps> = ({
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header with Title Preview */}
-        <div className="px-5 py-4 border-b border-white/8 flex items-center justify-between gap-3">
+        <div className="px-5 py-4 border-b border-white/8 flex items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-3 min-w-0">
             <img
               src={getImageUrl(media.posterPath, 'w500')}
@@ -306,15 +467,18 @@ export const ShareSuggestModal: React.FC<ShareSuggestModalProps> = ({
         </div>
 
         {/* Compose Body */}
-        <form onSubmit={handleSend} className="p-5 space-y-4 overflow-y-auto scrollbar-none">
-          {/* Gmail-style "To:" Recipient Compose Field + Autocomplete */}
+        <form
+          onSubmit={handleSend}
+          className="p-5 space-y-4 flex-1 min-h-0 overflow-y-auto custom-scrollbar"
+        >
+          {/* Unified Gmail-style "To:" Field supporting both Friend Chips and Non-Friend Request Chips */}
           <div ref={containerRef} className="relative">
             <div
               onClick={() => {
                 inputRef.current?.focus();
                 setIsDropdownOpen(true);
               }}
-              className="min-h-[42px] py-1.5 border-b border-white/15 focus-within:border-white/45 transition flex flex-wrap items-center gap-1.5 cursor-text"
+              className="min-h-[42px] max-h-24 overflow-y-auto custom-scrollbar py-1.5 border-b border-white/15 focus-within:border-white/45 transition flex flex-wrap items-center gap-1.5 cursor-text"
             >
               <span className="text-xs font-medium text-zinc-400 pr-1.5 select-none">
                 To
@@ -349,6 +513,37 @@ export const ShareSuggestModal: React.FC<ShareSuggestModalProps> = ({
                 );
               })}
 
+              {queuedRequests.map((reqProfile) => (
+                <span
+                  key={reqProfile.uid}
+                  className="inline-flex items-center gap-1.5 pl-1 pr-2 py-0.5 rounded-full bg-amber-500/12 border border-amber-500/35 text-xs text-amber-200 max-w-[210px]"
+                  title="Friend request will be sent"
+                >
+                  <img
+                    src={resolveAvatarUrl(reqProfile.photoURL)}
+                    alt={reqProfile.displayName || reqProfile.email}
+                    className="w-5 h-5 rounded-full object-cover shrink-0"
+                  />
+                  <span className="truncate font-medium">
+                    {reqProfile.displayName || reqProfile.email}
+                  </span>
+                  <span className="text-[9px] uppercase tracking-wider text-amber-300 font-bold shrink-0">
+                    Req
+                  </span>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      removeQueuedRequest(reqProfile.uid);
+                    }}
+                    aria-label={`Remove ${reqProfile.displayName || reqProfile.email}`}
+                    className="text-amber-300/70 hover:text-white transition cursor-pointer shrink-0"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                </span>
+              ))}
+
               <input
                 ref={inputRef}
                 type="text"
@@ -360,18 +555,18 @@ export const ShareSuggestModal: React.FC<ShareSuggestModalProps> = ({
                 }}
                 onKeyDown={handleComposeKeyDown}
                 placeholder={
-                  selectedUids.length === 0
+                  !hasAnyQueued
                     ? 'Type a friend name or email...'
-                    : 'Add another...'
+                    : 'Add friend or email...'
                 }
                 className="flex-1 min-w-[130px] bg-transparent py-1 text-xs text-white placeholder-zinc-500 focus:outline-none"
               />
             </div>
 
-            {/* Gmail-style Autocomplete Suggestion Popover */}
+            {/* Scrollable Friend & Email Autocomplete List */}
             {showDropdown && (
-              <div className="mt-1.5 rounded-xl bg-[#12121b] border border-white/12 shadow-2xl max-h-52 overflow-y-auto divide-y divide-white/[0.06] scrollbar-none">
-                {filteredFriends.map((friend, idx) => {
+              <div className="mt-1.5 rounded-xl bg-[#12121b] border border-white/12 shadow-2xl max-h-48 overflow-y-auto custom-scrollbar divide-y divide-white/[0.06]">
+                {matchingUnselectedFriends.map((friend, idx) => {
                   const isHighlighted = idx === highlightedIdx;
                   return (
                     <button
@@ -379,26 +574,99 @@ export const ShareSuggestModal: React.FC<ShareSuggestModalProps> = ({
                       key={friend.uid}
                       onMouseEnter={() => setHighlightedIdx(idx)}
                       onClick={() => selectRecipient(friend.uid)}
-                      className={`w-full px-3 py-2.5 flex items-center gap-3 text-left transition cursor-pointer ${
+                      className={`w-full px-3 py-2.5 flex items-center justify-between gap-3 text-left transition cursor-pointer ${
                         isHighlighted ? 'bg-white/[0.09]' : 'hover:bg-white/[0.05]'
                       }`}
                     >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <img
+                          src={friend.photoURL}
+                          alt={friend.displayName}
+                          className="w-8 h-8 rounded-full object-cover ring-1 ring-white/15 shrink-0"
+                        />
+                        <div className="min-w-0">
+                          <p className="text-xs font-semibold text-white truncate">
+                            {friend.displayName}
+                          </p>
+                          {friend.email && (
+                            <p className="text-[11px] text-zinc-400 truncate">
+                              {friend.email}
+                            </p>
+                          )}
+                        </div>
+                      </div>
+                      <span className="px-2 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/25 text-[10px] font-semibold text-emerald-400 shrink-0">
+                        Friend
+                      </span>
+                    </button>
+                  );
+                })}
+
+                {matchingSelectedFriends.map((friend) => (
+                  <div
+                    key={friend.uid}
+                    className="px-3 py-2.5 flex items-center justify-between gap-3 opacity-75"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
                       <img
                         src={friend.photoURL}
                         alt={friend.displayName}
                         className="w-8 h-8 rounded-full object-cover ring-1 ring-white/15 shrink-0"
                       />
-                      <div className="min-w-0 flex-1">
+                      <div className="min-w-0">
                         <p className="text-xs font-semibold text-white truncate">
                           {friend.displayName}
                         </p>
                         {friend.email && (
-                          <p className="text-[11px] text-zinc-400 truncate">{friend.email}</p>
+                          <p className="text-[11px] text-zinc-400 truncate">
+                            {friend.email}
+                          </p>
                         )}
                       </div>
-                    </button>
-                  );
-                })}
+                    </div>
+                    <span className="px-2 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/25 text-[10px] font-semibold text-emerald-400 shrink-0">
+                      Friend · Added
+                    </span>
+                  </div>
+                ))}
+
+                {pendingMatches.map((p) => (
+                  <div
+                    key={p.pairId}
+                    className="px-3 py-2.5 flex items-center justify-between gap-3"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <img
+                        src={p.photoURL}
+                        alt={p.displayName}
+                        className="w-8 h-8 rounded-full object-cover ring-1 ring-white/15 shrink-0"
+                      />
+                      <div className="min-w-0">
+                        <p className="text-xs font-semibold text-white truncate">
+                          {p.displayName}
+                        </p>
+                        <p className="text-[11px] text-zinc-400 truncate">
+                          {p.email}
+                          {!p.isIncoming ? ' · Still waiting to accept' : ' · Sent you a request'}
+                        </p>
+                      </div>
+                    </div>
+                    {p.isIncoming ? (
+                      <button
+                        type="button"
+                        disabled={addingFriend}
+                        onClick={() => handleAcceptPendingInline(p)}
+                        className="px-2.5 py-1 rounded-full bg-white text-black hover:bg-zinc-200 text-[10px] font-semibold transition cursor-pointer shrink-0 disabled:opacity-50"
+                      >
+                        {addingFriend ? '...' : 'Accept'}
+                      </button>
+                    ) : (
+                      <span className="px-2 py-0.5 rounded-full bg-amber-500/10 border border-amber-500/25 text-[10px] font-semibold text-amber-300 shrink-0">
+                        Still waiting
+                      </span>
+                    )}
+                  </div>
+                ))}
 
                 {lookingUpEmail && (
                   <div className="px-3 py-2.5 text-xs text-zinc-400">
@@ -406,62 +674,111 @@ export const ShareSuggestModal: React.FC<ShareSuggestModalProps> = ({
                   </div>
                 )}
 
-                {!lookingUpEmail && emailMatch && (
-                  <div className="px-3 py-2.5 flex items-center justify-between gap-3">
-                    <div className="flex items-center gap-3 min-w-0">
-                      <img
-                        src={resolveAvatarUrl(emailMatch.photoURL)}
-                        alt={emailMatch.displayName || emailMatch.email}
-                        className="w-8 h-8 rounded-full object-cover ring-1 ring-white/15 shrink-0"
-                      />
-                      <div className="min-w-0">
-                        <p className="text-xs font-semibold text-white truncate">
-                          {emailMatch.displayName || emailMatch.email}
-                        </p>
-                        <p className="text-[11px] text-zinc-400 truncate">
-                          {emailMatch.email} · Not in friends yet
-                        </p>
-                      </div>
-                    </div>
+                {!lookingUpEmail && emailMatch && (() => {
+                  const queued = isRequestAlreadyQueued(emailMatch.uid, emailMatch.email);
+                  return (
                     <button
                       type="button"
-                      onClick={() => handleQuickAddFromLookup(emailMatch.email)}
-                      disabled={addingFriend}
-                      className="px-3 py-1 rounded-full bg-white text-black hover:bg-zinc-200 text-[11px] font-semibold transition cursor-pointer shrink-0 disabled:opacity-50"
+                      disabled={queued}
+                      onClick={() => !queued && queueRequestRecipient(emailMatch)}
+                      className={`w-full px-3 py-2.5 flex items-center justify-between gap-3 text-left transition ${
+                        queued ? 'opacity-75 cursor-default' : 'hover:bg-white/[0.06] cursor-pointer'
+                      }`}
                     >
-                      {addingFriend ? '...' : 'Add friend'}
+                      <div className="flex items-center gap-3 min-w-0">
+                        <img
+                          src={resolveAvatarUrl(emailMatch.photoURL)}
+                          alt={emailMatch.displayName || emailMatch.email}
+                          className="w-8 h-8 rounded-full object-cover ring-1 ring-white/15 shrink-0"
+                        />
+                        <div className="min-w-0">
+                          <p className="text-xs font-semibold text-white truncate">
+                            {emailMatch.displayName || emailMatch.email}
+                          </p>
+                          <p className="text-[11px] text-zinc-400 truncate">
+                            {emailMatch.email} · Not a friend yet
+                          </p>
+                        </div>
+                      </div>
+                      <span
+                        className={`px-2.5 py-0.5 rounded-full text-[10px] font-semibold shrink-0 border ${
+                          queued
+                            ? 'bg-amber-500/15 border-amber-500/35 text-amber-300'
+                            : 'bg-white text-black border-transparent'
+                        }`}
+                      >
+                        {queued ? 'Request · Added' : '+ Queue request'}
+                      </span>
                     </button>
-                  </div>
-                )}
+                  );
+                })()}
 
                 {!lookingUpEmail &&
                   !emailMatch &&
-                  filteredFriends.length === 0 &&
+                  pendingMatches.length === 0 &&
+                  matchingUnselectedFriends.length === 0 &&
+                  matchingSelectedFriends.length === 0 &&
                   friends.length === 0 && (
                     <div className="px-3 py-3 text-xs text-zinc-400 leading-relaxed">
-                      Type a friend&apos;s full Cinema email to send them a friend request, or connect first in the bell menu.
+                      Type a friend&apos;s full Cinema email to queue a friend request.
                     </div>
                   )}
               </div>
             )}
           </div>
 
-          {/* Optional Short Note */}
-          <div className="space-y-1.5 pt-1">
-            <div className="flex items-center justify-between text-[11px] text-zinc-400">
-              <label htmlFor="suggest-note">Note (optional)</label>
-              <span className="font-mono text-zinc-500">{note.length}/240</span>
+          {/* Contextual Summary When Mixed, Request-Only, or Waiting */}
+          {(() => {
+            const hasWaitingMatch = pendingMatches.some((p) => !p.isIncoming);
+            if (totalFriendsCount > 0 && totalRequestsCount > 0) {
+              return (
+                <p className="text-[11px] text-zinc-300 leading-relaxed">
+                  Sending movie suggestion to{' '}
+                  <span className="text-white font-semibold">{totalFriendsCount}</span>{' '}
+                  {totalFriendsCount === 1 ? 'friend' : 'friends'}, plus friend{' '}
+                  {totalRequestsCount === 1 ? 'request' : 'requests'} to{' '}
+                  <span className="text-amber-300 font-semibold">{totalRequestsCount}</span>{' '}
+                  {totalRequestsCount === 1 ? 'person' : 'people'} (suggestions unlock once accepted).
+                </p>
+              );
+            }
+            if (totalRequestsCount > 0 && totalFriendsCount === 0) {
+              return (
+                <p className="text-[11px] text-amber-300/90 leading-relaxed">
+                  Sending friend {totalRequestsCount === 1 ? 'request' : 'requests'} only. Once they accept, you can send them movie suggestions.
+                </p>
+              );
+            }
+            if (totalFriendsCount === 0 && hasWaitingMatch) {
+              return (
+                <p className="text-[11px] text-amber-300/90">
+                  Still waiting for them to accept your friend request — you can send suggestions once connected.
+                </p>
+              );
+            }
+            return null;
+          })()}
+
+          {/* Optional Short Note (applies to Friend suggestions) */}
+          {totalFriendsCount > 0 && (
+            <div className="space-y-1.5 pt-1">
+              <div className="flex items-center justify-between text-[11px] text-zinc-400">
+                <label htmlFor="suggest-note">
+                  Note for {totalFriendsCount === 1 ? 'friend' : 'friends'} (optional)
+                </label>
+                <span className="font-mono text-zinc-500">{note.length}/240</span>
+              </div>
+              <textarea
+                id="suggest-note"
+                rows={2}
+                maxLength={240}
+                value={note}
+                onChange={(e) => setNote(e.target.value)}
+                placeholder="Write a quick note about why they should watch..."
+                className="w-full px-3.5 py-2.5 rounded-xl bg-white/[0.04] border border-white/10 focus:border-white/30 focus:outline-none text-xs text-white placeholder-zinc-500 resize-none"
+              />
             </div>
-            <textarea
-              id="suggest-note"
-              rows={2}
-              maxLength={240}
-              value={note}
-              onChange={(e) => setNote(e.target.value)}
-              placeholder="Write a quick note about why they should watch..."
-              className="w-full px-3.5 py-2.5 rounded-xl bg-white/[0.04] border border-white/10 focus:border-white/30 focus:outline-none text-xs text-white placeholder-zinc-500 resize-none"
-            />
-          </div>
+          )}
 
           {statusMsg && (
             <p
@@ -475,28 +792,12 @@ export const ShareSuggestModal: React.FC<ShareSuggestModalProps> = ({
 
           <button
             type="submit"
-            disabled={sending || selectedUids.length === 0}
+            disabled={sending || !hasAnyQueued}
             className="w-full py-2.5 rounded-full btn-cinema-red text-white text-xs sm:text-sm font-semibold transition disabled:opacity-45 cursor-pointer"
           >
-            {sending
-              ? 'Sending...'
-              : selectedUids.length > 1
-              ? `Send to ${selectedUids.length} Friends`
-              : 'Send Suggestion'}
+            {primaryButtonLabel}
           </button>
         </form>
-
-        {/* Secondary Copy Link Row */}
-        <div className="px-5 py-3 border-t border-white/8 bg-[#08080d] flex items-center justify-between text-xs">
-          <span className="text-zinc-500">Or share outside Cinema</span>
-          <button
-            type="button"
-            onClick={handleCopyLink}
-            className="font-semibold text-zinc-300 hover:text-white transition cursor-pointer"
-          >
-            {copied ? 'Link copied' : 'Copy link'}
-          </button>
-        </div>
       </div>
     </div>,
     document.body

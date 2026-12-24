@@ -108,7 +108,10 @@ service cloud.firestore {
 
     // Mutual friendships & friend requests (pairId = sorted uidA_uidB)
     match /friendships/{pairId} {
-      allow read: if isSignedIn() && request.auth.uid in resource.data.users;
+      allow get: if isSignedIn()
+        && (resource == null || request.auth.uid in resource.data.users);
+      allow list: if isSignedIn()
+        && request.auth.uid in resource.data.users;
 
       allow create: if isSignedIn()
         && request.resource.data.keys().hasOnly([
