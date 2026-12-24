@@ -12,6 +12,7 @@ import { SearchPage } from './pages/SearchPage';
 import { VideoPlayer } from './components/VideoPlayer';
 
 const PickForMePage = lazy(() => import('./pages/PickForMePage'));
+const PersonDetailPage = lazy(() => import('./pages/PersonDetailPage'));
 
 const RouteSpinner: React.FC = () => (
   <div className="min-h-[82vh] flex flex-col items-center justify-center gap-3 pt-16 animate-fade-in">
@@ -249,6 +250,14 @@ export const App: React.FC = () => {
             element={
               <Suspense fallback={<RouteSpinner />}>
                 <PickForMePage />
+              </Suspense>
+            }
+          />
+          <Route
+            path="/person/:id"
+            element={
+              <Suspense fallback={<RouteSpinner />}>
+                <PersonDetailPage />
               </Suspense>
             }
           />

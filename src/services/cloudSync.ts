@@ -1,6 +1,8 @@
 import { db, doc, getDoc, setDoc, serverTimestamp } from './firebase';
 import { MediaItem, WatchProgress } from '../types/cinema';
 import { useCinemaStore } from '../store/useCinemaStore';
+import { socialService } from './socialService';
+import { toPortableAvatarUrl } from '../utils/avatars';
 
 export interface CloudUserData {
   uid: string;
@@ -111,13 +113,17 @@ export const cloudSync = {
         store.mergeUserData(mergedWatchlist, mergedHistory);
 
         // Write merged back to Firestore
+        const syncedPhoto =
+          toPortableAvatarUrl(profile?.photoURL) ||
+          toPortableAvatarUrl(remoteData.photoURL) ||
+          null;
         await setDoc(
           doc(db, 'users', uid),
           {
             uid,
             email: profile?.email || remoteData.email || null,
             displayName: profile?.displayName || remoteData.displayName || null,
-            photoURL: profile?.photoURL || remoteData.photoURL || null,
+            photoURL: syncedPhoto,
             watchlist: mergedWatchlist,
             watchHistory: mergedHistory,
             lastSyncedAt: new Date().toISOString(),
@@ -126,11 +132,22 @@ export const cloudSync = {
           { merge: true }
         );
 
+        // Publish safe friend-lookup directory entry in background
+        socialService
+          .syncDirectoryProfile({
+            uid,
+            email: profile?.email || remoteData.email || null,
+            displayName: profile?.displayName || remoteData.displayName || null,
+            photoURL: syncedPhoto,
+          })
+          .catch(() => {});
+
         return {
           watchlistCount: mergedWatchlist.length,
           historyCount: mergedHistory.length,
         };
       } else {
+        const firstPhoto = toPortableAvatarUrl(profile?.photoURL);
         // First time cloud user: save local data to cloud
         await setDoc(
           doc(db, 'users', uid),
@@ -138,7 +155,7 @@ export const cloudSync = {
             uid,
             email: profile?.email || null,
             displayName: profile?.displayName || null,
-            photoURL: profile?.photoURL || null,
+            photoURL: firstPhoto,
             watchlist: localWatchlist,
             watchHistory: localHistory,
             createdAt: serverTimestamp(),
@@ -147,6 +164,15 @@ export const cloudSync = {
           },
           { merge: true }
         );
+
+        socialService
+          .syncDirectoryProfile({
+            uid,
+            email: profile?.email || null,
+            displayName: profile?.displayName || null,
+            photoURL: firstPhoto,
+          })
+          .catch(() => {});
 
         return {
           watchlistCount: localWatchlist.length,
@@ -174,9 +200,19 @@ export const cloudSync = {
       try {
         const store = useCinemaStore.getState();
         const userDocRef = doc(db, 'users', uid);
+        let photoURL: string | undefined;
+        try {
+          const raw = localStorage.getItem('cinema_auth_user');
+          const parsedUrl = raw ? JSON.parse(raw)?.photoURL : undefined;
+          const portable = toPortableAvatarUrl(parsedUrl);
+          if (portable && portable.length <= 2000) {
+            photoURL = portable;
+          }
+        } catch {}
         await setDoc(
           userDocRef,
           {
+            ...(photoURL ? { photoURL } : {}),
             watchlist: store.watchlist || [],
             watchHistory: store.watchHistory || [],
             lastSyncedAt: new Date().toISOString(),

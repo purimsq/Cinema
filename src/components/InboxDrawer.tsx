@@ -1,0 +1,604 @@
+import React, { useState, useEffect, useMemo } from 'react';
+import { createPortal } from 'react-dom';
+import { useNavigate } from 'react-router-dom';
+import { X } from 'lucide-react';
+import { useAuthStore } from '../store/useAuthStore';
+import { useCinemaStore } from '../store/useCinemaStore';
+import { useSocialStore } from '../store/useSocialStore';
+import {
+  formatRelativeTime,
+  groupSuggestionsByMedia,
+  socialService,
+} from '../services/socialService';
+import { DirectoryProfile, GroupedSuggestion } from '../types/social';
+import { resolveAvatarUrl } from '../utils/avatars';
+import { getImageUrl } from '../services/tmdb';
+
+export const InboxDrawer: React.FC = () => {
+  const navigate = useNavigate();
+  const { user } = useAuthStore();
+  const { addToWatchlist, isInWatchlist } = useCinemaStore();
+  const {
+    friendships,
+    suggestions,
+    liveProfiles,
+    isDrawerOpen,
+    activeTab,
+    setActiveTab,
+    closeDrawer,
+  } = useSocialStore();
+
+  const [friendEmail, setFriendEmail] = useState('');
+  const [submittingFriend, setSubmittingFriend] = useState(false);
+  const [lookupMatch, setLookupMatch] = useState<DirectoryProfile | null>(null);
+  const [lookingUp, setLookingUp] = useState(false);
+  const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+
+  useEffect(() => {
+    if (!isDrawerOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') closeDrawer();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isDrawerOpen, closeDrawer]);
+
+  const incomingRequests = useMemo(
+    () =>
+      friendships.filter(
+        (f) => f.status === 'pending' && user?.uid && f.recipientUid === user.uid
+      ),
+    [friendships, user?.uid]
+  );
+
+  const outgoingRequests = useMemo(
+    () =>
+      friendships.filter(
+        (f) => f.status === 'pending' && user?.uid && f.requesterUid === user.uid
+      ),
+    [friendships, user?.uid]
+  );
+
+  useEffect(() => {
+    const clean = friendEmail.trim().toLowerCase();
+    const looksLikeEmail = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(clean);
+    if (!looksLikeEmail || clean === user?.email?.toLowerCase()) {
+      setLookupMatch(null);
+      setLookingUp(false);
+      return;
+    }
+
+    let cancelled = false;
+    setLookingUp(true);
+    const timer = setTimeout(async () => {
+      const match = await socialService.lookupDirectoryByEmail(clean);
+      if (!cancelled) {
+        setLookupMatch(match);
+        setLookingUp(false);
+      }
+    }, 220);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [friendEmail, user?.email]);
+
+  const acceptedFriends = useMemo(() => {
+    if (!user?.uid) return [];
+    return friendships
+      .filter((f) => f.status === 'accepted')
+      .map((f) => {
+        const otherUid = f.users.find((id) => id !== user.uid) || '';
+        const snap = f.profiles?.[otherUid];
+        const live = liveProfiles[otherUid];
+        const profile: DirectoryProfile = {
+          uid: otherUid,
+          email: live?.email || snap?.email || '',
+          displayName: live?.displayName || snap?.displayName || snap?.email || 'Friend',
+          photoURL: resolveAvatarUrl(live?.photoURL || snap?.photoURL),
+        };
+        return { pairId: f.id, profile };
+      });
+  }, [friendships, liveProfiles, user?.uid]);
+
+  const groupedSuggestions = useMemo(
+    () => groupSuggestionsByMedia(suggestions),
+    [suggestions]
+  );
+
+  const unseenIds = useMemo(
+    () => suggestions.filter((s) => !s.seen).map((s) => s.id),
+    [suggestions]
+  );
+
+  if (!isDrawerOpen) return null;
+
+  const getSenderProfile = (
+    profiles: Record<string, DirectoryProfile>,
+    uid: string
+  ): DirectoryProfile => {
+    const snap = profiles?.[uid];
+    const live = liveProfiles[uid];
+    return {
+      uid,
+      email: live?.email || snap?.email || '',
+      displayName: live?.displayName || snap?.displayName || 'Cinema Member',
+      photoURL: resolveAvatarUrl(live?.photoURL || snap?.photoURL),
+    };
+  };
+
+  const handleOpenGroupedSuggestion = (group: GroupedSuggestion) => {
+    const groupUnseen = group.senders.filter((s) => !s.seen).map((s) => s.suggestionId);
+    if (groupUnseen.length > 0) {
+      socialService.markAllSeen(groupUnseen);
+    }
+    closeDrawer();
+    navigate(`/title/${group.media.mediaType || 'movie'}/${group.media.id}`);
+  };
+
+  const handleSaveGroupToWatchlist = (group: GroupedSuggestion) => {
+    addToWatchlist({
+      id: group.media.id,
+      tmdbId: group.media.id,
+      title: group.media.title,
+      overview: '',
+      posterPath: getImageUrl(group.media.posterPath, 'w500'),
+      backdropPath: group.media.backdropPath ? getImageUrl(group.media.backdropPath, 'original') : '',
+      mediaType: group.media.mediaType,
+      releaseDate: group.media.releaseDate || '',
+      voteAverage: group.media.voteAverage || 0,
+      genres: [],
+    });
+    const groupUnseen = group.senders.filter((s) => !s.seen).map((s) => s.suggestionId);
+    if (groupUnseen.length > 0) {
+      socialService.markAllSeen(groupUnseen);
+    }
+  };
+
+  const handleAddFriend = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!user?.uid || !friendEmail.trim()) return;
+    setSubmittingFriend(true);
+    setFeedback(null);
+
+    try {
+      const res = await socialService.sendFriendRequestByEmail(
+        {
+          uid: user.uid,
+          email: user.email || '',
+          displayName: user.displayName || null,
+          photoURL: user.photoURL || null,
+        },
+        friendEmail
+      );
+      setFriendEmail('');
+      setLookupMatch(null);
+      setFeedback({
+        type: 'ok',
+        text: res.autoAccepted
+          ? `Connected with ${res.targetName}.`
+          : `Friend request sent to ${res.targetName}.`,
+      });
+    } catch (err: any) {
+      setFeedback({
+        type: 'err',
+        text: err?.message || 'Unable to send friend request.',
+      });
+    } finally {
+      setSubmittingFriend(false);
+    }
+  };
+
+  return createPortal(
+    <div
+      className="fixed inset-0 z-[9999] flex justify-end bg-black/70 backdrop-blur-sm animate-fade-in select-none"
+      onClick={closeDrawer}
+    >
+      <aside
+        role="dialog"
+        aria-modal="true"
+        aria-label="Friends and Suggestions"
+        className="w-full max-w-md h-full bg-[#0a0a10] border-l border-white/10 shadow-2xl flex flex-col"
+        onClick={(e) => e.stopPropagation()}
+      >
+        {/* Clean Header (cleared below Electron top window controls) */}
+        <div className="px-6 pt-11 pb-0 border-b border-white/8 shrink-0">
+          <div className="flex items-center justify-between pb-4">
+            <h2 className="text-base font-bold text-white tracking-tight">
+              Friends &amp; Suggestions
+            </h2>
+            <button
+              type="button"
+              onClick={closeDrawer}
+              aria-label="Close"
+              className="w-8 h-8 rounded-full bg-white/[0.06] hover:bg-white/[0.14] text-zinc-400 hover:text-white flex items-center justify-center transition cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          {/* Minimal Underline Tabs */}
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-6">
+              <button
+                type="button"
+                onClick={() => setActiveTab('inbox')}
+                className={`relative pb-3 text-xs font-semibold transition cursor-pointer ${
+                  activeTab === 'inbox' ? 'text-white' : 'text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                Inbox
+                {(incomingRequests.length > 0 || unseenIds.length > 0) && (
+                  <span className="ml-1.5 px-1.5 py-0.5 rounded-full bg-red-600 text-white text-[10px] font-mono">
+                    {incomingRequests.length + unseenIds.length}
+                  </span>
+                )}
+                {activeTab === 'inbox' && (
+                  <span className="absolute bottom-0 inset-x-0 h-0.5 bg-red-600 rounded-full" />
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setActiveTab('friends')}
+                className={`relative pb-3 text-xs font-semibold transition cursor-pointer ${
+                  activeTab === 'friends' ? 'text-white' : 'text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                Friends
+                <span className="ml-1.5 text-zinc-500 font-mono text-[11px]">
+                  {acceptedFriends.length}
+                </span>
+                {activeTab === 'friends' && (
+                  <span className="absolute bottom-0 inset-x-0 h-0.5 bg-red-600 rounded-full" />
+                )}
+              </button>
+            </div>
+
+            {activeTab === 'inbox' && unseenIds.length > 0 && (
+              <button
+                type="button"
+                onClick={() => socialService.markAllSeen(unseenIds)}
+                className="pb-3 text-[11px] font-medium text-zinc-400 hover:text-white transition cursor-pointer"
+              >
+                Mark all read
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Scrollable Editorial List Body */}
+        <div className="flex-1 overflow-y-auto px-6 py-4 scrollbar-none">
+          {activeTab === 'inbox' ? (
+            <div className="divide-y divide-white/8">
+              {/* Incoming Friend Requests */}
+              {incomingRequests.map((req) => {
+                const sender = getSenderProfile(req.profiles, req.requesterUid);
+                return (
+                  <div key={req.id} className="py-4 flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <img
+                        src={resolveAvatarUrl(sender.photoURL)}
+                        alt={sender.displayName || ''}
+                        className="w-9 h-9 rounded-full object-cover ring-1 ring-white/15 shrink-0"
+                      />
+                      <div className="min-w-0">
+                        <p className="text-xs font-semibold text-white truncate">
+                          {sender.displayName || sender.email}
+                        </p>
+                        <p className="text-[11px] text-zinc-400 truncate">
+                          Sent a friend request
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => socialService.acceptFriendRequest(req.id)}
+                        className="px-3 py-1 rounded-full bg-white text-black hover:bg-zinc-200 text-[11px] font-semibold transition cursor-pointer"
+                      >
+                        Accept
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => socialService.removeFriendship(req.id)}
+                        className="px-2.5 py-1 rounded-full text-[11px] font-medium text-zinc-400 hover:text-white transition cursor-pointer"
+                      >
+                        Decline
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+
+              {/* Grouped Movie & Series Suggestions */}
+              {groupedSuggestions.map((group) => {
+                const saved = isInWatchlist(group.media.id);
+                const allIds = group.senders.map((s) => s.suggestionId);
+                const typeLabel =
+                  group.media.mediaType === 'movie'
+                    ? 'Movie'
+                    : group.media.mediaType === 'anime'
+                    ? 'Anime'
+                    : 'Series';
+                return (
+                  <div key={group.key} className="py-4 flex items-start gap-3.5">
+                    <button
+                      type="button"
+                      onClick={() => handleOpenGroupedSuggestion(group)}
+                      className="w-14 aspect-[2/3] rounded-lg overflow-hidden bg-zinc-900 border border-white/10 shrink-0 cursor-pointer hover:opacity-90 transition"
+                    >
+                      <img
+                        src={getImageUrl(group.media.posterPath, 'w500')}
+                        alt={group.media.title}
+                        className="w-full h-full object-cover"
+                      />
+                    </button>
+
+                    <div className="flex-1 min-w-0 space-y-2.5">
+                      <div>
+                        <button
+                          type="button"
+                          onClick={() => handleOpenGroupedSuggestion(group)}
+                          className="text-left w-full group cursor-pointer"
+                        >
+                          <div className="flex items-center gap-2">
+                            {group.hasUnseen && (
+                              <span className="w-1.5 h-1.5 rounded-full bg-red-500 shrink-0" />
+                            )}
+                            <h3 className="text-sm font-bold text-white group-hover:text-red-400 transition truncate">
+                              {group.media.title}
+                            </h3>
+                          </div>
+                          <p className="text-[11px] text-zinc-500 mt-0.5">
+                            {typeLabel}
+                            {group.media.releaseDate
+                              ? ` · ${group.media.releaseDate.slice(0, 4)}`
+                              : ''}
+                            {typeof group.media.voteAverage === 'number' && group.media.voteAverage > 0
+                              ? ` · ★ ${group.media.voteAverage.toFixed(1)}`
+                              : ''}
+                          </p>
+                        </button>
+                      </div>
+
+                      {/* Sender attribution list (keeps every sender & note distinct even if simultaneous) */}
+                      <div className="space-y-2">
+                        {group.senders.map((sender) => {
+                          const live = liveProfiles[sender.fromUid];
+                          const senderName = live?.displayName || sender.fromName;
+                          const senderPhoto = resolveAvatarUrl(live?.photoURL || sender.fromPhoto);
+                          return (
+                            <div key={sender.suggestionId} className="space-y-1">
+                              <div className="flex items-center gap-2 text-[11px]">
+                                <img
+                                  src={senderPhoto}
+                                  alt={senderName}
+                                  className="w-4 h-4 rounded-full object-cover shrink-0"
+                                />
+                                <span className="font-semibold text-zinc-200 truncate">
+                                  {senderName}
+                                </span>
+                                <span className="text-zinc-500">
+                                  · {formatRelativeTime(sender.createdAtMs)}
+                                </span>
+                              </div>
+                              {sender.note && (
+                                <p className="text-xs text-zinc-300 leading-relaxed pl-6">
+                                  &ldquo;{sender.note}&rdquo;
+                                </p>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+
+                      {/* Clean Action Links */}
+                      <div className="flex items-center gap-3 pt-0.5 text-[11px]">
+                        <button
+                          type="button"
+                          onClick={() => handleOpenGroupedSuggestion(group)}
+                          className="px-3 py-1 rounded-full bg-white text-black hover:bg-zinc-200 font-semibold transition cursor-pointer"
+                        >
+                          Details
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleSaveGroupToWatchlist(group)}
+                          disabled={saved}
+                          className={`font-semibold transition cursor-pointer ${
+                            saved
+                              ? 'text-emerald-400 cursor-default'
+                              : 'text-zinc-300 hover:text-white'
+                          }`}
+                        >
+                          {saved ? 'Saved' : 'Save'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => socialService.dismissSuggestions(allIds)}
+                          className="text-zinc-500 hover:text-zinc-200 transition cursor-pointer ml-auto"
+                        >
+                          Dismiss
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+
+              {incomingRequests.length === 0 && groupedSuggestions.length === 0 && (
+                <div className="py-16 text-center space-y-2">
+                  <p className="text-sm font-semibold text-zinc-200">No suggestions yet</p>
+                  <p className="text-xs text-zinc-500 max-w-xs mx-auto leading-relaxed">
+                    Add friends in the Friends tab, or use Share on any movie or series to suggest a watch with a note.
+                  </p>
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="space-y-6">
+              {/* Minimal Add Friend Form */}
+              <form onSubmit={handleAddFriend} className="space-y-2.5 pt-1">
+                <label className="block text-xs font-medium text-zinc-400">
+                  Add a friend by email
+                </label>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="email"
+                    value={friendEmail}
+                    onChange={(e) => setFriendEmail(e.target.value)}
+                    placeholder="friend@email.com"
+                    className="flex-1 px-3.5 py-2 rounded-full bg-white/[0.04] border border-white/12 focus:border-white/35 focus:outline-none text-xs text-white placeholder-zinc-500"
+                  />
+                  <button
+                    type="submit"
+                    disabled={submittingFriend || !friendEmail.trim()}
+                    className="px-4 py-2 rounded-full bg-white text-black hover:bg-zinc-200 text-xs font-semibold transition cursor-pointer disabled:opacity-50 shrink-0"
+                  >
+                    {submittingFriend ? 'Sending...' : 'Add'}
+                  </button>
+                </div>
+
+                {/* Live contact preview row (Gmail-style) when typing an email */}
+                {(lookingUp || lookupMatch) && (
+                  <div className="rounded-xl bg-[#12121b] border border-white/12 px-3 py-2 flex items-center justify-between gap-3">
+                    {lookingUp ? (
+                      <span className="text-xs text-zinc-400">
+                        Checking {friendEmail.trim()}...
+                      </span>
+                    ) : (
+                      lookupMatch && (
+                        <>
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <img
+                              src={resolveAvatarUrl(lookupMatch.photoURL)}
+                              alt={lookupMatch.displayName || lookupMatch.email}
+                              className="w-7 h-7 rounded-full object-cover ring-1 ring-white/15 shrink-0"
+                            />
+                            <div className="min-w-0">
+                              <p className="text-xs font-semibold text-white truncate">
+                                {lookupMatch.displayName || lookupMatch.email}
+                              </p>
+                              <p className="text-[11px] text-zinc-400 truncate">
+                                {lookupMatch.email}
+                              </p>
+                            </div>
+                          </div>
+                          <button
+                            type="submit"
+                            disabled={submittingFriend}
+                            className="px-3 py-1 rounded-full bg-white/[0.1] hover:bg-white/[0.2] text-white text-[11px] font-semibold transition cursor-pointer shrink-0"
+                          >
+                            Connect
+                          </button>
+                        </>
+                      )
+                    )}
+                  </div>
+                )}
+
+                {feedback && (
+                  <p
+                    className={`text-xs ${
+                      feedback.type === 'ok' ? 'text-emerald-400' : 'text-red-400'
+                    }`}
+                  >
+                    {feedback.text}
+                  </p>
+                )}
+              </form>
+
+              {/* Accepted Friends List */}
+              <div className="space-y-1">
+                <div className="text-[11px] font-medium text-zinc-500 pb-1">
+                  Connected ({acceptedFriends.length})
+                </div>
+                {acceptedFriends.length > 0 ? (
+                  <div className="divide-y divide-white/8">
+                    {acceptedFriends.map(({ pairId, profile }) => (
+                      <div
+                        key={pairId}
+                        className="py-3 flex items-center justify-between gap-3 group"
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <img
+                            src={resolveAvatarUrl(profile.photoURL)}
+                            alt={profile.displayName || ''}
+                            className="w-9 h-9 rounded-full object-cover ring-1 ring-white/12 shrink-0"
+                          />
+                          <div className="min-w-0">
+                            <p className="text-xs font-semibold text-white truncate">
+                              {profile.displayName || profile.email}
+                            </p>
+                            {profile.email && (
+                              <p className="text-[11px] text-zinc-500 truncate">
+                                {profile.email}
+                              </p>
+                            )}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => socialService.removeFriendship(pairId)}
+                          className="text-[11px] text-zinc-500 hover:text-red-400 transition cursor-pointer"
+                        >
+                          Remove
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-xs text-zinc-500 py-4">
+                    No friends added yet. Enter their Cinema account email above.
+                  </p>
+                )}
+              </div>
+
+              {/* Sent Pending Requests */}
+              {outgoingRequests.length > 0 && (
+                <div className="space-y-1 pt-2 border-t border-white/8">
+                  <div className="text-[11px] font-medium text-zinc-500 pb-1">
+                    Pending Sent ({outgoingRequests.length})
+                  </div>
+                  <div className="divide-y divide-white/8">
+                    {outgoingRequests.map((req) => {
+                      const target = getSenderProfile(req.profiles, req.recipientUid);
+                      return (
+                        <div
+                          key={req.id}
+                          className="py-2.5 flex items-center justify-between gap-3"
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <img
+                              src={resolveAvatarUrl(target.photoURL)}
+                              alt={target.displayName || ''}
+                              className="w-7 h-7 rounded-full object-cover shrink-0 opacity-80"
+                            />
+                            <span className="text-xs text-zinc-300 truncate">
+                              {target.displayName || target.email}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => socialService.removeFriendship(req.id)}
+                            className="text-[11px] text-zinc-500 hover:text-white transition cursor-pointer"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      </aside>
+    </div>,
+    document.body
+  );
+};
+

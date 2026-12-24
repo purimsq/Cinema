@@ -16,7 +16,7 @@ export const EMBED_SERVERS: EmbedServerDef[] = [
     badge: '4K • Primary',
     provider: 'VidLink',
     buildMovieUrl: (id) => `https://vidlink.pro/movie/${id}?primaryColor=e50914&autoplay=true`,
-    buildTvUrl: (id, s, e) => `https://vidlink.pro/tv/${id}/${s}/${e}?primaryColor=e50914&autoplay=true`,
+    buildTvUrl: (id, s, e) => `https://vidlink.pro/tv/${id}/${s}/${e}?primaryColor=e50914&autoplay=true&nextbutton=true`,
   },
   {
     id: 'vidsrc-to',
@@ -30,39 +30,30 @@ export const EMBED_SERVERS: EmbedServerDef[] = [
 
 export class StreamResolverService {
   /**
-   * Resolves playable video streams for any movie or TV episode (VidLink & VidSrc)
+   * Resolves playable video streams for any movie or TV/anime episode (VidLink & VidSrc)
    */
   async resolveStreams(
     media: MediaItem,
     _settings?: AppSettings,
     season: number = 1,
-    episode: number = 1,
-    _startTime?: number
+    episode: number = 1
   ): Promise<StreamSource[]> {
-    const results: StreamSource[] = [];
+    if (!media.id) return [];
 
-    if (media.id) {
-      EMBED_SERVERS.forEach((server) => {
-        const streamUrl =
-          media.mediaType === 'movie'
-            ? server.buildMovieUrl(media.id)
-            : server.buildTvUrl(media.id, season, episode);
-
-        results.push({
-          id: `${server.id}-${media.id}-${season}-${episode}`,
-          name: server.name,
-          quality: '4K',
-          url: streamUrl,
-          size: server.badge,
-          seeds: 9999,
-          provider: server.provider,
-          isCached: true,
-          isEmbed: true,
-        });
-      });
-    }
-
-    return results;
+    return EMBED_SERVERS.map((server) => ({
+      id: `${server.id}-${media.id}-${season}-${episode}`,
+      name: server.name,
+      quality: '4K',
+      url:
+        media.mediaType === 'movie'
+          ? server.buildMovieUrl(media.id)
+          : server.buildTvUrl(media.id, season, episode),
+      size: server.badge,
+      seeds: 9999,
+      provider: server.provider,
+      isCached: true,
+      isEmbed: true,
+    }));
   }
 }
 

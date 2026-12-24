@@ -16,6 +16,13 @@ import {
   getDoc,
   setDoc,
   updateDoc,
+  deleteDoc,
+  addDoc,
+  collection,
+  query,
+  where,
+  limit,
+  onSnapshot,
   serverTimestamp,
 } from 'firebase/firestore';
 
@@ -50,6 +57,13 @@ export {
   getDoc,
   setDoc,
   updateDoc,
+  deleteDoc,
+  addDoc,
+  collection,
+  query,
+  where,
+  limit,
+  onSnapshot,
   serverTimestamp,
 };
 

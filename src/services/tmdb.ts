@@ -1,4 +1,4 @@
-import { MediaItem, CastMember, Episode, DiscoverFilters } from '../types/cinema';
+import { MediaItem, CastMember, Episode, DiscoverFilters, TrailerVideo, PersonDetails } from '../types/cinema';
 import {
   isComingSoon,
   daysSinceDate,
@@ -499,7 +499,7 @@ export const NETWORK_ID_MAP: Record<string, number> = {
   'BBC One': 4,
 };
 
-// Verified Studio Official YouTube Trailer Keys for Popular Titles
+// Verified YouTube Trailer Keys (used strictly as last-resort backup when TMDB returns none)
 export const CURATED_TRAILERS: Record<number, string> = {
   693134: 'U2Qp5pL3ovA', // Dune: Part Two - Official Trailer 3
   414906: 'vc7_mH2PWHs', // The Batman - Official HBO Max Trailer
@@ -516,32 +516,134 @@ export const CURATED_TRAILERS: Record<number, string> = {
   82856: 'XmI7WKrAtqs', // The Mandalorian - Official Trailer 2
   84958: 'nW948Va-l10', // Loki - Official Trailer
   95396: 'xEQP4VVuyrY', // Severance - Official Trailer
-  214999: 'T3B_n4B4c4c', // Solo Leveling - Official Trailer
   63333: 'WxPApTGWwas', // The Last Kingdom - Official Trailer
-  1424: 'vY0qzXi5o5M', // Orange is the New Black - Official Trailer
-  78191: '3COY_HrMnv8', // YOU - Official Trailer
-  76331: '1r1V8gGv4bI', // Succession - Official Trailer
   94997: 'DotnJ7tTA34', // House of the Dragon - Official Trailer
   87108: 's9APLXM9Ei8', // Chernobyl - Official Trailer
-  85271: 'UBhlqe2KVt4', // WandaVision - Official Trailer
-  83867: 'cKOegEuCwcw', // Andor - Official Trailer
-  95479: 'VbhJ52uwhK4', // Jujutsu Kaisen - Official Trailer
   85937: 'VQGCKyvzIM4', // Demon Slayer - Official Trailer
   1429: 'M_OauHnAFc8', // Attack on Titan - Official Trailer
-  108978: 'GSycMV_vr8k', // Reacher - Official Trailer
   95557: '-bfAVpuko5o', // Invincible - Official Trailer
-  106379: 'V-mugKDQDlg', // Fallout - Official Trailer
   97546: '3u7EIiohs6U', // Ted Lasso - Official Trailer
   125988: '8ZYhuvIv1pA', // Silo - Official Trailer
   97951: 'O9ZJChzPn0U', // Slow Horses - Official Trailer
-  5920: 'Bw4k1qA-y-A', // The Mentalist - Official Trailer
-  57243: '7iGk_B3Y1dI', // Doctor Who - Official Trailer
-  1100: 'Cg_nBqN1c1A', // How I Met Your Mother - Official Trailer
 };
+
+const SPELLING_NORMALIZATIONS: Array<[RegExp, string]> = [
+  [/\blevelling\b/gi, 'leveling'],
+  [/\btravelling\b/gi, 'traveling'],
+  [/\bcancelling\b/gi, 'canceling'],
+  [/\bmodelling\b/gi, 'modeling'],
+  [/\blabelling\b/gi, 'labeling'],
+  [/\bmarvellous\b/gi, 'marvelous'],
+  [/\bcolour(s?)\b/gi, 'color$1'],
+  [/\barmour(s?)\b/gi, 'armor$1'],
+  [/\bfavour(s?|ite?s?)\b/gi, 'favor$1'],
+  [/\bhonour(s?|able)?\b/gi, 'honor$1'],
+  [/\bneighbour(s?|hood)?\b/gi, 'neighbor$1'],
+  [/\bhumour\b/gi, 'humor'],
+  [/\brumour(s?)\b/gi, 'rumor$1'],
+  [/\bsavour\b/gi, 'savor'],
+  [/\btheatre(s?)\b/gi, 'theater$1'],
+  [/\bcentre(s?)\b/gi, 'center$1'],
+  [/\bspectre\b/gi, 'specter'],
+  [/\bdefence\b/gi, 'defense'],
+  [/\boffence\b/gi, 'offense'],
+  [/\blicence\b/gi, 'license'],
+  [/\bcatalogue\b/gi, 'catalog'],
+  [/\bgrey\b/gi, 'gray'],
+];
+
+const TITLE_VOCAB = new Set([
+  'a', 'an', 'and', 'at', 'by', 'for', 'from', 'in', 'into', 'is', 'it', 'la', 'no', 'of', 'on', 'or', 'the', 'to', 'vs', 'with',
+  'academia', 'alchemist', 'alien', 'alone', 'america', 'andor', 'arcane', 'arise', 'armour', 'armor', 'attack', 'avatar', 'avengers', 'away',
+  'back', 'bad', 'ball', 'barbie', 'bat', 'batman', 'beast', 'bebop', 'better', 'beyond', 'black', 'blade', 'bleach', 'blinders', 'blood', 'blue', 'bond', 'boys', 'brand', 'break', 'breaking', 'brotherhood', 'busters',
+  'call', 'captain', 'casa', 'chainsaw', 'chaos', 'city', 'club', 'cobra', 'cowboy', 'crime', 'crown', 'cyberpunk',
+  'dark', 'day', 'days', 'de', 'dead', 'deadpool', 'death', 'demon', 'detectives', 'die', 'divergent', 'doctor', 'doomsday', 'dragon', 'dragonball', 'dune',
+  'edge', 'edgerunners', 'end', 'endgame', 'english', 'equalizer', 'evangelion', 'extraction',
+  'face', 'fallout', 'family', 'fantasy', 'fast', 'father', 'fellas', 'fiction', 'fight', 'fire', 'force', 'frozen', 'fu', 'full', 'fullmetal', 'furious', 'future',
+  'game', 'games', 'genesis', 'get', 'ghost', 'girl', 'gladiator', 'god', 'godfather', 'gold', 'good', 'goodfellas', 'gotham', 'grand', 'gray', 'grey', 'guardians', 'gun',
+  'hard', 'harry', 'heist', 'hell', 'hereditary', 'hero', 'high', 'hobbit', 'home', 'horror', 'horses', 'hour', 'house', 'how', 'hunger', 'hunter',
+  'impossible', 'inception', 'infinity', 'inside', 'insidious', 'interstellar', 'iron', 'island', 'it',
+  'jack', 'james', 'john', 'johnny', 'joker', 'jujutsu', 'jurassic',
+  'kai', 'kaisen', 'king', 'kingdom', 'knight', 'korea', 'kpop', 'kung',
+  'last', 'legend', 'leveling', 'levelling', 'life', 'light', 'little', 'lock', 'lord', 'love', 'lucifer',
+  'mad', 'man', 'mandalorian', 'marvel', 'matrix', 'max', 'maze', 'men', 'mentalist', 'metal', 'mirror', 'mission', 'modern', 'money', 'moon', 'mortal', 'movie', 'murder', 'my',
+  'narcos', 'naruto', 'neon', 'new', 'night', 'ninja', 'nobody', 'note', 'notice',
+  'ocean', 'odyssey', 'office', 'one', 'oppenheimer', 'orange', 'out', 'ozark',
+  'panda', 'panther', 'papel', 'paper', 'paradise', 'park', 'part', 'peaky', 'phantom', 'piece', 'pirates', 'planet', 'potter', 'power', 'predator', 'prison', 'project', 'pulp', 'punch',
+  'queen', 'quiet',
+  'race', 'reacher', 'reawakening', 'red', 'redemption', 'requiem', 'resident', 'return', 'revengers', 'ring', 'rings', 'rise', 'robo', 'robocop', 'rocky', 'romance', 'ronin', 'royal', 'runner', 'rush', 'ryan',
+  'saga', 'samurai', 'saul', 'scarface', 'scream', 'season', 'secret', 'severance', 'shadow', 'shawshank', 'sherlock', 'shippuden', 'silent', 'silo', 'sin', 'sisters', 'sky', 'slayer', 'slow', 'smile', 'snow', 'solo', 'sonic', 'soul', 'south', 'space', 'speed', 'spider', 'spiderman', 'squad', 'squid', 'star', 'story', 'stranger', 'street', 'suits', 'sun', 'super', 'superman', 'sweet', 'sword',
+  'tale', 'ten', 'terminator', 'terrifier', 'things', 'three', 'throne', 'thrones', 'time', 'titan', 'titanic', 'tokyo', 'top', 'toy', 'train', 'trek', 'true', 'twilight', 'two',
+  'umbrella', 'under', 'up', 'us',
+  'venom', 'vikings', 'vinland', 'walking', 'war', 'wars', 'wednesday', 'west', 'white', 'who', 'wick', 'widow', 'wild', 'winter', 'witcher', 'wolf', 'wolverine', 'woman', 'world', 'x', 'you', 'your', 'zero', 'zombie',
+]);
+
+function normalizeSearchSpelling(text: string): string {
+  let out = text;
+  for (const [pattern, repl] of SPELLING_NORMALIZATIONS) {
+    out = out.replace(pattern, repl);
+  }
+  return out;
+}
+
+function segmentConcatenatedToken(token: string): string | null {
+  const lower = token.toLowerCase();
+  if (lower.length < 6 || lower.length > 48 || !/^[a-z]+$/.test(lower)) return null;
+  const n = lower.length;
+  const dp: Array<string[] | null> = Array(n + 1).fill(null);
+  dp[0] = [];
+  for (let i = 1; i <= n; i++) {
+    for (let j = Math.max(0, i - 16); j < i; j++) {
+      if (!dp[j]) continue;
+      const word = lower.slice(j, i);
+      if (TITLE_VOCAB.has(word)) {
+        const candidate = [...dp[j]!, word];
+        if (!dp[i] || candidate.length < dp[i]!.length) {
+          dp[i] = candidate;
+        }
+      }
+    }
+  }
+  return dp[n] && dp[n]!.length > 1 ? dp[n]!.join(' ') : null;
+}
+
+function expandSearchVariants(rawQuery: string): string[] {
+  const trimmed = rawQuery.trim().replace(/\s+/g, ' ');
+  if (!trimmed) return [];
+
+  const seen = new Set<string>();
+  const out: string[] = [];
+  const add = (candidate: string) => {
+    const clean = candidate.trim().replace(/\s+/g, ' ');
+    if (clean && !seen.has(clean.toLowerCase())) {
+      seen.add(clean.toLowerCase());
+      out.push(clean);
+    }
+  };
+
+  add(trimmed);
+
+  // British -> US spelling normalization ("solo levelling" -> "solo leveling")
+  add(normalizeSearchSpelling(trimmed));
+
+  // CamelCase / letter-digit boundaries ("moneyHeist" -> "money Heist", "spiderman2" -> "spiderman 2")
+  const splitBoundaries = trimmed
+    .replace(/([a-z])([A-Z])/g, '$1 $2')
+    .replace(/([a-zA-Z])(\d)/g, '$1 $2')
+    .replace(/(\d)([a-zA-Z])/g, '$1 $2');
+  add(normalizeSearchSpelling(splitBoundaries));
+
+  // Compound unspaced words ("moneyheist" -> "money heist", "sololevelling" -> "solo leveling")
+  const tokens = splitBoundaries.split(' ').map((tok) => segmentConcatenatedToken(tok) || tok);
+  add(normalizeSearchSpelling(tokens.join(' ')));
+
+  return out;
+}
 
 export class TMDBService {
   private apiKey: string;
   private cache = new Map<string, { timestamp: number; data: any }>();
+  private embeddableCache = new Map<string, boolean>();
 
   constructor(apiKey = '') {
     this.apiKey = apiKey || DEFAULT_TMDB_API_KEY;
@@ -1093,6 +1195,7 @@ export class TMDBService {
           item.genres = data.genres.map((g: any) => g.name).filter(Boolean);
         }
         item.status = data.status || undefined;
+        item.tagline = data.tagline || undefined;
         item.originalLanguage = data.original_language || item.originalLanguage;
         if (resolvedType === 'movie' && data.release_dates) {
           const releaseInfo = this.extractDigitalReleaseInfo(data);
@@ -1107,11 +1210,15 @@ export class TMDBService {
         item.numberOfSeasons = data.number_of_seasons || (resolvedType === 'movie' ? 1 : 1);
         item.numberOfEpisodes = data.number_of_episodes || (resolvedType === 'movie' ? 1 : 12);
 
-        // Accurate Studio Official Trailer Key
-        let bestTrailer = this.pickBestOfficialTrailer(data.videos?.results);
-        if (bestTrailer) {
-          item.trailerUrl = `https://www.youtube.com/watch?v=${bestTrailer.key}`;
+        // Ranked studio trailers from initial payload (verified asynchronously in TitleDetailPage)
+        const rankedTrailers = this.rankTrailers(data.videos?.results || []);
+        if (rankedTrailers.length > 0) {
+          item.trailers = rankedTrailers;
+          item.trailerUrl = `https://www.youtube.com/watch?v=${rankedTrailers[0].key}`;
         } else if (CURATED_TRAILERS[id]) {
+          item.trailers = [
+            { key: CURATED_TRAILERS[id], name: 'Official Trailer', type: 'Trailer', official: true },
+          ];
           item.trailerUrl = `https://www.youtube.com/watch?v=${CURATED_TRAILERS[id]}`;
         }
 
@@ -1183,6 +1290,56 @@ export class TMDBService {
     };
   }
 
+  // Fetch Actor / Person Profile Details & Filmography
+  async getPersonDetails(personId: number): Promise<PersonDetails | null> {
+    if (!personId || isNaN(personId)) return null;
+
+    if (this.apiKey) {
+      const data = await this.fetchFromTMDB<any>(`/person/${personId}`, {
+        append_to_response: 'combined_credits',
+      });
+      if (data && data.id) {
+        const rawCast: any[] = Array.isArray(data.combined_credits?.cast)
+          ? data.combined_credits.cast
+          : [];
+
+        // Deduplicate & rank notable acting credits that have poster artwork
+        const sortedRaw = [...rawCast]
+          .filter(
+            (c) =>
+              (c.media_type === 'movie' || c.media_type === 'tv') &&
+              Boolean(c.poster_path)
+          )
+          .sort((a, b) => (b.popularity || 0) - (a.popularity || 0));
+
+        const seen = new Set<string>();
+        const credits: MediaItem[] = [];
+        for (const c of sortedRaw) {
+          const key = `${c.media_type}-${c.id}`;
+          if (seen.has(key)) continue;
+          seen.add(key);
+          credits.push(this.formatTMDBItem(c));
+        }
+
+        const enriched = await this.enrichRecentMovies(credits.slice(0, 24));
+        const finalCredits = [...enriched, ...credits.slice(24)];
+
+        return {
+          id: data.id,
+          name: data.name || 'Actor',
+          biography: data.biography || '',
+          birthday: data.birthday || undefined,
+          placeOfBirth: data.place_of_birth || undefined,
+          knownForDepartment: data.known_for_department || 'Acting',
+          profilePath: data.profile_path ? getImageUrl(data.profile_path, 'w500') : '',
+          credits: finalCredits,
+        };
+      }
+    }
+
+    return null;
+  }
+
   // Fetch Season Details & Episodes for Series / Anime
   async getSeasonEpisodes(tvId: number, seasonNumber: number): Promise<Episode[]> {
     if (this.apiKey) {
@@ -1217,22 +1374,56 @@ export class TMDBService {
     if (!query.trim()) return { results: [], hasMore: false };
 
     if (this.apiKey) {
-      const data = await this.fetchFromTMDB<{ results: any[]; total_pages: number }>(
+      const variants = page === 1 ? expandSearchVariants(query) : [query.trim()];
+      const primary = variants[0];
+
+      const primaryData = await this.fetchFromTMDB<{ results: any[]; total_pages: number }>(
         '/search/multi',
-        { query, page: String(page), include_adult: 'false' }
+        { query: primary, page: String(page), include_adult: 'false', language: 'en-US' }
       );
-      if (data && data.results) {
-        const mapped = data.results
-          .filter((item) => item.media_type === 'movie' || item.media_type === 'tv')
-          .map((item) => this.formatTMDBItem(item));
-        return {
-          results: mapped,
-          hasMore: page < Math.min(data.total_pages || 1, 10),
-        };
+
+      let rawList = primaryData?.results || [];
+      let totalPages = primaryData?.total_pages || 1;
+
+      // Retry normalized/spaced variants if page 1 had sparse hits or a spelling variant (e.g. "levelling" / "moneyheist")
+      if (page === 1 && variants.length > 1) {
+        const primaryMediaCount = rawList.filter(
+          (item) => item.media_type === 'movie' || item.media_type === 'tv'
+        ).length;
+        const hasSpellingDiff = normalizeSearchSpelling(primary).toLowerCase() !== primary.toLowerCase();
+
+        if (primaryMediaCount < 4 || hasSpellingDiff) {
+          const fallbackBatches = await Promise.all(
+            variants.slice(1, 3).map((variant) =>
+              this.fetchFromTMDB<{ results: any[]; total_pages: number }>(
+                '/search/multi',
+                { query: variant, page: '1', include_adult: 'false', language: 'en-US' }
+              )
+            )
+          );
+          for (const batch of fallbackBatches) {
+            if (batch?.results?.length) {
+              rawList = [...rawList, ...batch.results];
+              totalPages = Math.max(totalPages, batch.total_pages || 1);
+            }
+          }
+        }
       }
+
+      const mapped = rawList
+        .filter((item) => item.media_type === 'movie' || item.media_type === 'tv')
+        .map((item) => this.formatTMDBItem(item));
+      const deduped = Array.from(
+        new Map(mapped.map((m) => [`${m.mediaType}-${m.id}`, m])).values()
+      );
+
+      return {
+        results: deduped,
+        hasMore: page < Math.min(totalPages, 10),
+      };
     }
 
-    const q = query.toLowerCase();
+    const q = normalizeSearchSpelling(query).toLowerCase();
     const all = [...HERO_SLIDES, ...TOP_10_THIS_WEEK, ...WIDESCREEN_SERIES];
     return {
       results: all.filter(
@@ -1250,79 +1441,135 @@ export class TMDBService {
     return res.results;
   }
 
-  // Intelligently selects the authentic studio Official Trailer (filters out promos, clips, fan videos, ticket ads)
-  pickBestOfficialTrailer(results: any[]): any {
-    if (!results || !Array.isArray(results) || results.length === 0) return null;
-    const ytVideos = results.filter((v) => v.site === 'YouTube' && v.key);
-    if (ytVideos.length === 0) return null;
+  // Ranks YouTube videos from TMDB by official status, type, and English priority
+  rankTrailers(results: any[]): TrailerVideo[] {
+    if (!results || !Array.isArray(results) || results.length === 0) return [];
+    const ytVideos = results.filter((v) => v.site === 'YouTube' && v.key && /^[\w-]{11}$/.test(v.key));
+    if (ytVideos.length === 0) return [];
 
-    // Tier 1: Official Trailer specifically titled 'Official Trailer' or 'Main Trailer'
-    const tier1 = ytVideos.find(
-      (v) => v.type === 'Trailer' && v.official && /official.*trailer|main.*trailer/i.test(v.name)
-    );
-    if (tier1) return tier1;
+    const scoreVideo = (v: any): number => {
+      let score = 0;
+      const name = (v.name || '').toLowerCase();
+      if (v.official) score += 40;
+      if (v.type === 'Trailer') score += 35;
+      else if (v.type === 'Teaser') score += 22;
+      else if (v.type === 'Clip') score += 8;
+      if (/official.*trailer|main.*trailer/i.test(name)) score += 25;
+      else if (/official.*teaser|teaser.*trailer/i.test(name)) score += 12;
+      else if (/trailer/i.test(name)) score += 8;
+      if ((v.iso_639_1 || '').toLowerCase() === 'en') score += 15;
+      if (/behind the scenes|featurette|blooper|interview/i.test(name)) score -= 30;
+      return score;
+    };
 
-    // Tier 2: Any Official Trailer
-    const tier2 = ytVideos.find((v) => v.type === 'Trailer' && v.official);
-    if (tier2) return tier2;
-
-    // Tier 3: Any Trailer
-    const tier3 = ytVideos.find((v) => v.type === 'Trailer');
-    if (tier3) return tier3;
-
-    // Tier 4: Official Teaser specifically titled 'Official Teaser'
-    const tier4 = ytVideos.find(
-      (v) => v.type === 'Teaser' && v.official && /official.*teaser|teaser.*trailer/i.test(v.name)
-    );
-    if (tier4) return tier4;
-
-    // Tier 5: Any Teaser
-    const tier5 = ytVideos.find((v) => v.type === 'Teaser');
-    if (tier5) return tier5;
-
-    // Tier 6: Any video with 'trailer' in the name
-    const tier6 = ytVideos.find((v) => /trailer/i.test(v.name));
-    if (tier6) return tier6;
-
-    return ytVideos[0];
+    const sorted = [...ytVideos].sort((a, b) => scoreVideo(b) - scoreVideo(a));
+    const seen = new Set<string>();
+    const out: TrailerVideo[] = [];
+    for (const v of sorted) {
+      if (seen.has(v.key)) continue;
+      seen.add(v.key);
+      out.push({
+        key: v.key,
+        name: v.name || v.type || 'Trailer',
+        type: v.type || 'Trailer',
+        official: Boolean(v.official),
+      });
+    }
+    return out;
   }
 
-  // Fetch verified trailer URL for any title (using TMDB videos endpoint with language fallback + curated backup)
-  async getTrailerForMedia(mediaType: 'movie' | 'tv' | 'anime' = 'movie', id: number): Promise<string> {
-    if (CURATED_TRAILERS[id]) {
-      return `https://www.youtube.com/watch?v=${CURATED_TRAILERS[id]}`;
+  // Picks the highest-ranked YouTube trailer
+  pickBestOfficialTrailer(results: any[]): any {
+    const ranked = this.rankTrailers(results);
+    return ranked[0] || null;
+  }
+
+  /**
+   * Checks YouTube oEmbed to filter out deleted (404) or embed-restricted (401/403) videos
+   * before showing them in the modal. Network timeouts default to true so offline/firewalled
+   * oEmbed calls never hide valid trailers.
+   */
+  async isYouTubeEmbeddable(key: string): Promise<boolean> {
+    if (!key) return false;
+    const cached = this.embeddableCache.get(key);
+    if (cached !== undefined) return cached;
+
+    try {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 2500);
+      const res = await fetch(
+        `https://www.youtube.com/oembed?url=${encodeURIComponent(`https://www.youtube.com/watch?v=${key}`)}&format=json`,
+        { signal: controller.signal }
+      );
+      clearTimeout(timeout);
+      if (res.ok) {
+        this.embeddableCache.set(key, true);
+        return true;
+      }
+      if (res.status === 401 || res.status === 403 || res.status === 404) {
+        this.embeddableCache.set(key, false);
+        return false;
+      }
+      return true;
+    } catch {
+      return true;
     }
+  }
+
+  /**
+   * Fetches multi-language TMDB videos + filters to verified embeddable YouTube trailers.
+   */
+  async getVerifiedTrailers(
+    mediaType: 'movie' | 'tv' | 'anime' = 'movie',
+    id: number,
+    seedTrailers: TrailerVideo[] = []
+  ): Promise<TrailerVideo[]> {
+    let candidates = [...seedTrailers];
 
     if (this.apiKey && id > 0) {
       const primaryType = mediaType === 'anime' ? 'tv' : (mediaType || 'movie');
       try {
-        const data = await this.fetchFromTMDB<{ results: any[] }>(`/${primaryType}/${id}/videos`, {
-          include_video_language: 'en,null',
-        });
-        if (data && data.results && data.results.length > 0) {
-          const best = this.pickBestOfficialTrailer(data.results);
-          if (best) {
-            return `https://www.youtube.com/watch?v=${best.key}`;
-          }
+        // Fetch unfiltered videos so international / Japanese / Korean titles also resolve trailers
+        let data = await this.fetchFromTMDB<{ results: any[] }>(`/${primaryType}/${id}/videos`);
+        if (!data?.results?.length) {
+          const alternateType = primaryType === 'movie' ? 'tv' : 'movie';
+          data = await this.fetchFromTMDB<{ results: any[] }>(`/${alternateType}/${id}/videos`);
         }
-
-        // If not found, try alternate type (movie vs tv)
-        const alternateType = primaryType === 'movie' ? 'tv' : 'movie';
-        const altData = await this.fetchFromTMDB<{ results: any[] }>(`/${alternateType}/${id}/videos`, {
-          include_video_language: 'en,null',
-        });
-        if (altData && altData.results && altData.results.length > 0) {
-          const bestAlt = this.pickBestOfficialTrailer(altData.results);
-          if (bestAlt) {
-            return `https://www.youtube.com/watch?v=${bestAlt.key}`;
+        if (data?.results?.length) {
+          const merged = [...candidates, ...this.rankTrailers(data.results)];
+          const dedup = new Map<string, TrailerVideo>();
+          for (const t of merged) {
+            if (!dedup.has(t.key)) dedup.set(t.key, t);
           }
+          candidates = Array.from(dedup.values());
         }
       } catch (err) {
         console.warn('Trailer fetch error:', err);
       }
     }
 
-    return '';
+    if (CURATED_TRAILERS[id] && !candidates.some((c) => c.key === CURATED_TRAILERS[id])) {
+      candidates.push({
+        key: CURATED_TRAILERS[id],
+        name: 'Official Trailer',
+        type: 'Trailer',
+        official: true,
+      });
+    }
+
+    if (candidates.length === 0) return [];
+
+    // Verify top 6 candidates in parallel so embed-disabled videos (Error 150/101) are skipped
+    const head = candidates.slice(0, 6);
+    const checks = await Promise.all(head.map((t) => this.isYouTubeEmbeddable(t.key)));
+    const verified = head.filter((_, idx) => checks[idx]);
+    return verified.slice(0, 5);
+  }
+
+  // Fetch verified trailer URL for any title
+  async getTrailerForMedia(mediaType: 'movie' | 'tv' | 'anime' = 'movie', id: number): Promise<string> {
+    const verified = await this.getVerifiedTrailers(mediaType, id);
+    return verified[0] ? `https://www.youtube.com/watch?v=${verified[0].key}` : '';
   }
 
   private formatTMDBItem(item: any): MediaItem {

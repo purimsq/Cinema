@@ -22,6 +22,7 @@ export interface MediaItem {
   numberOfEpisodes?: number;
   seasons?: Season[];
   trailerUrl?: string;
+  trailers?: TrailerVideo[];
   streamSources?: StreamSource[];
   network?: string;
   rank?: number;
@@ -31,6 +32,24 @@ export interface MediaItem {
     crew?: CrewMember[];
   };
   recommendations?: MediaItem[];
+}
+
+export interface TrailerVideo {
+  key: string;
+  name: string;
+  type: string;
+  official?: boolean;
+}
+
+export interface PersonDetails {
+  id: number;
+  name: string;
+  biography: string;
+  birthday?: string;
+  placeOfBirth?: string;
+  knownForDepartment?: string;
+  profilePath: string;
+  credits: MediaItem[];
 }
 
 export interface CastMember {

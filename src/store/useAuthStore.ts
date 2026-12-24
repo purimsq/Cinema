@@ -3,11 +3,15 @@ import {
   auth,
   firebaseSignOut,
   onAuthStateChanged,
+  updateProfile,
   FirebaseUser,
 } from '../services/firebase';
 import { cloudSync } from '../services/cloudSync';
 import { accountService } from '../services/accountService';
+import { socialService } from '../services/socialService';
+import { resolveAvatarUrl, toPortableAvatarUrl } from '../utils/avatars';
 import { useCinemaStore } from './useCinemaStore';
+import { startSocialListeners, stopSocialListeners } from './useSocialStore';
 
 export interface CinemaUser {
   uid: string;
@@ -53,7 +57,13 @@ function getInitialUser(): CinemaUser | null {
   try {
     const raw = localStorage.getItem(LOCAL_USER_KEY);
     if (raw) {
-      return JSON.parse(raw);
+      const parsed = JSON.parse(raw) as CinemaUser;
+      return parsed
+        ? {
+            ...parsed,
+            photoURL: resolveAvatarUrl(parsed.photoURL),
+          }
+        : null;
     }
   } catch (e) {
     console.warn('[AuthStore] Failed to restore cached user:', e);
@@ -148,18 +158,31 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
   updateAvatar: async (photoURL: string) => {
     const current = get().user;
     if (!current) return;
+    const resolvedPhoto = resolveAvatarUrl(photoURL);
+    const portablePhoto = toPortableAvatarUrl(photoURL) || resolvedPhoto;
     const updated: CinemaUser = {
       ...current,
-      photoURL,
+      photoURL: resolvedPhoto,
     };
     get().setUser(updated);
     if (current.email) {
       try {
-        accountService.updateUserAvatar(current.email, photoURL);
+        accountService.updateUserAvatar(current.email, resolvedPhoto);
       } catch (e) {}
     }
     try {
+      if (auth.currentUser && auth.currentUser.uid === current.uid && portablePhoto.length <= 2000) {
+        updateProfile(auth.currentUser, { photoURL: portablePhoto }).catch(() => {});
+      }
       cloudSync.queueCloudSave(current.uid);
+      socialService
+        .syncDirectoryProfile({
+          uid: current.uid,
+          email: current.email,
+          displayName: current.displayName,
+          photoURL: portablePhoto,
+        })
+        .catch(() => {});
     } catch (e) {}
   },
 
@@ -182,6 +205,9 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
       } catch (e) {}
       try {
         useCinemaStore.getState().clearUserData();
+      } catch (e) {}
+      try {
+        stopSocialListeners();
       } catch (e) {}
       set({
         user: null,
@@ -248,10 +274,11 @@ export function initAuthListener() {
           store.user?.displayName ||
           (email ? email.split('@')[0] : 'Cinema Member');
 
-        const photoURL =
+        const rawPhoto =
           firebaseUser.photoURL ||
           store.user?.photoURL ||
           'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=120&q=80';
+        const photoURL = resolveAvatarUrl(rawPhoto);
 
         const updatedUser: CinemaUser = {
           uid: firebaseUser.uid,
@@ -263,6 +290,7 @@ export function initAuthListener() {
 
         store.setUser(updatedUser);
         store.setSyncStatus('syncing');
+        startSocialListeners(firebaseUser.uid);
 
         // Automatically sync cloud watchlist & watch progress in background
         cloudSync

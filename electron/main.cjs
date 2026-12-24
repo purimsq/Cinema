@@ -186,14 +186,27 @@ function createWindow() {
     callback({ cancel: false });
   });
 
-  // 3. ATTACH REQUIRED STREAMING HEADERS (Referer / Origin) FOR UNRESTRICTED HLS .m3u8 PLAYBACK
+  // 3. ATTACH REQUIRED STREAMING HEADERS (Referer / Origin) FOR HLS STREAMS & YOUTUBE TRAILER EMBEDS
   customSession.webRequest.onBeforeSendHeaders({ urls: ['*://*/*'] }, (details, callback) => {
     const url = details.url;
-    // For media manifests (.m3u8), segments (.ts), and video files (.mp4)
+    const isMediaStreamPath = /\.(m3u8|ts|mp4)(\?|$)/i.test(url);
+    // Prevent YouTube Error 153 when Electron runs from file:// without corrupting googlevideo signatures
     if (
-      url.includes('.m3u8') ||
-      url.includes('.ts') ||
-      url.includes('.mp4') ||
+      url.includes('youtube.com/') ||
+      url.includes('youtube-nocookie.com/') ||
+      url.includes('ytimg.com/') ||
+      url.includes('googlevideo.com/')
+    ) {
+      const ref = details.requestHeaders['Referer'] || '';
+      if (!ref || ref.startsWith('file://')) {
+        details.requestHeaders['Referer'] = 'https://cinema-three-alpha.vercel.app/';
+      }
+      const orig = details.requestHeaders['Origin'] || '';
+      if (orig === 'null' || orig.startsWith('file://')) {
+        details.requestHeaders['Origin'] = 'https://www.youtube.com';
+      }
+    } else if (
+      isMediaStreamPath ||
       url.includes('vidlink') ||
       url.includes('vidsrc')
     ) {
@@ -206,12 +219,32 @@ function createWindow() {
     callback({ cancel: false, requestHeaders: details.requestHeaders });
   });
 
-  // 4. INJECT PERMISSIVE CORS HEADERS INTO RESPONSES
+  // 4. INJECT PERMISSIVE CORS HEADERS INTO RESPONSES (Preserve Google/YouTube & Credentialed Headers)
   customSession.webRequest.onHeadersReceived({ urls: ['*://*/*'] }, (details, callback) => {
+    const url = details.url || '';
+    if (
+      url.includes('youtube.com') ||
+      url.includes('youtube-nocookie.com') ||
+      url.includes('googlevideo.com') ||
+      url.includes('ytimg.com') ||
+      url.includes('googleapis.com') ||
+      url.includes('gstatic.com') ||
+      url.includes('firebase')
+    ) {
+      return callback({ responseHeaders: details.responseHeaders });
+    }
+
     const responseHeaders = Object.assign({}, details.responseHeaders);
-    responseHeaders['access-control-allow-origin'] = ['*'];
-    responseHeaders['access-control-allow-headers'] = ['*'];
-    responseHeaders['access-control-allow-methods'] = ['GET, HEAD, OPTIONS'];
+    const hasCreds = Object.keys(responseHeaders).some(
+      (k) =>
+        k.toLowerCase() === 'access-control-allow-credentials' &&
+        String(responseHeaders[k]?.[0]).toLowerCase() === 'true'
+    );
+    if (!hasCreds) {
+      responseHeaders['access-control-allow-origin'] = ['*'];
+      responseHeaders['access-control-allow-headers'] = ['*'];
+      responseHeaders['access-control-allow-methods'] = ['GET, HEAD, OPTIONS'];
+    }
     callback({ responseHeaders });
   });
 

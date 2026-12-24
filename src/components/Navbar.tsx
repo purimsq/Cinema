@@ -1,9 +1,11 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
-import { Search, ChevronDown, Home, Film, Tv, TrendingUp, Bookmark, ArrowLeft, X, Wand2 } from 'lucide-react';
+import { Search, ChevronDown, Home, Film, Tv, TrendingUp, Bookmark, ArrowLeft, X, Wand2, Bell } from 'lucide-react';
 import { useCinemaStore } from '../store/useCinemaStore';
 import { useAuthStore } from '../store/useAuthStore';
+import { useSocialStore } from '../store/useSocialStore';
 import { ProfileDropdown } from './ProfileDropdown';
+import { InboxDrawer } from './InboxDrawer';
 import { FilterBar } from './FilterBar';
 import { DiscoverFilters } from '../types/cinema';
 import logoImg from '../assets/logo.png';
@@ -27,6 +29,12 @@ export const Navbar: React.FC<NavbarProps> = ({
   const location = useLocation();
   const { watchlist } = useCinemaStore();
   const { user } = useAuthStore();
+  const { friendships, suggestions, openDrawer } = useSocialStore();
+  const pendingIncomingCount = friendships.filter(
+    (f) => f.status === 'pending' && Boolean(user?.uid) && f.recipientUid === user?.uid
+  ).length;
+  const unseenSuggestionCount = suggestions.filter((s) => !s.seen).length;
+  const unreadCount = pendingIncomingCount + unseenSuggestionCount;
 
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
@@ -35,10 +43,11 @@ export const Navbar: React.FC<NavbarProps> = ({
   const lastNonSearchRouteRef = useRef<string>('/');
 
   const isTitlePage = location.pathname.startsWith('/title');
+  const isPersonPage = location.pathname.startsWith('/person');
   const isSearchPage = location.pathname.startsWith('/search');
   const isPickPage = location.pathname.startsWith('/pick');
   const isHomePage = location.pathname === '/';
-  const isNavCategoryHighlighted = !isSearchPage && !isPickPage && !isTitlePage;
+  const isNavCategoryHighlighted = !isSearchPage && !isPickPage && !isTitlePage && !isPersonPage;
 
   // Remember last non-search route so closing search returns cleanly in one click
   useEffect(() => {
@@ -100,8 +109,8 @@ export const Navbar: React.FC<NavbarProps> = ({
       <header className="fixed top-0 left-0 right-0 z-40 px-6 sm:px-12 py-3.5 sm:py-4 flex items-center justify-between pointer-events-none transition-all">
         {/* Brand Logo & Back Button (Left) */}
         <div className="pointer-events-auto flex items-center gap-3">
-          {/* If on Title Detail Page, show clean Back button */}
-          {isTitlePage && (
+          {/* If on Title or Person Detail Page, show clean Back button */}
+          {(isTitlePage || isPersonPage) && (
             <button
               onClick={() => {
                 if (window.history.length > 1) {
@@ -324,6 +333,26 @@ export const Navbar: React.FC<NavbarProps> = ({
             <Search className="w-4.5 h-4.5" />
           </button>
 
+          {/* Friends & Suggestions Inbox */}
+          {user && (
+            <button
+              onClick={() => {
+                setIsProfileOpen(false);
+                openDrawer();
+              }}
+              className="relative p-2.5 rounded-full frosted-glass text-zinc-300 hover:text-white transition cursor-pointer hover:scale-105 active:scale-95"
+              title="Friends & Suggestions"
+              aria-label="Friends and suggestions inbox"
+            >
+              <Bell className="w-4.5 h-4.5" />
+              {unreadCount > 0 && (
+                <span className="absolute -top-0.5 -right-0.5 min-w-[17px] h-[17px] px-1 rounded-full bg-red-600 text-[10px] font-bold text-white flex items-center justify-center ring-2 ring-[#07070a]">
+                  {unreadCount > 9 ? '9+' : unreadCount}
+                </span>
+              )}
+            </button>
+          )}
+
           {/* Profile Avatar & Dropdown Card */}
           <div className="relative">
             <button
@@ -431,6 +460,8 @@ export const Navbar: React.FC<NavbarProps> = ({
           )}
         </button>
       </nav>
+
+      <InboxDrawer />
     </>
   );
 };

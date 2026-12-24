@@ -1,4 +1,5 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Play,
@@ -10,13 +11,16 @@ import {
   Film,
   X,
   Calendar,
+  Loader2,
 } from 'lucide-react';
-import { MediaItem, Episode, StreamSource } from '../types/cinema';
+import { MediaItem, Episode, StreamSource, TrailerVideo } from '../types/cinema';
 import { tmdb } from '../services/tmdb';
 import { streamResolver } from '../services/streamResolver';
 import { useCinemaStore } from '../store/useCinemaStore';
 import { MediaCard } from '../components/MediaCard';
 import { SeasonDropdown } from '../components/SeasonDropdown';
+import { ShareSuggestModal } from '../components/ShareSuggestModal';
+import { genreNameToKey } from '../utils/genres';
 import {
   isComingSoon,
   isUnreleasedDate,
@@ -26,11 +30,28 @@ import {
   getComingSoonPillLabel,
 } from '../utils/mediaStatus';
 
+function extractYouTubeId(url?: string): string {
+  if (!url) return '';
+  const match = url.match(
+    /(?:youtu\.be\/|youtube\.com\/(?:embed\/|v\/|watch\?v=|watch\?.+&v=))([\w-]{11})/
+  );
+  if (match && match[1]) return match[1];
+  if (url.length === 11 && !url.includes('/') && !url.includes('.')) return url;
+  return '';
+}
+
 export const TitleDetailPage: React.FC = () => {
   const { type, id } = useParams<{ type?: string; id: string }>();
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
-  const { openPlayer, addToWatchlist, removeFromWatchlist, isInWatchlist, settings, getProgress } = useCinemaStore();
+  const {
+    openPlayer,
+    addToWatchlist,
+    removeFromWatchlist,
+    isInWatchlist,
+    settings,
+    getProgress,
+  } = useCinemaStore();
 
   const urlSeason = Number(searchParams.get('season')) || 0;
   const urlEpisode = Number(searchParams.get('episode')) || 0;
@@ -40,8 +61,14 @@ export const TitleDetailPage: React.FC = () => {
   const [selectedSeason, setSelectedSeason] = useState(urlSeason > 0 ? urlSeason : 1);
   const [episodes, setEpisodes] = useState<Episode[]>([]);
   const [loadingEpisodes, setLoadingEpisodes] = useState(false);
-  const [copiedLink, setCopiedLink] = useState(false);
+  const [showShareModal, setShowShareModal] = useState(false);
+  const [expandOverview, setExpandOverview] = useState(false);
+
+  // Trailer Modal State
+  const [verifiedTrailers, setVerifiedTrailers] = useState<TrailerVideo[]>([]);
   const [showTrailer, setShowTrailer] = useState(false);
+  const [trailerFrameLoaded, setTrailerFrameLoaded] = useState(false);
+  const verifiedForIdRef = useRef<number | null>(null);
 
   const mediaId = Number(id);
   const mediaType: 'movie' | 'tv' | 'anime' = (type as any) || 'movie';
@@ -50,10 +77,14 @@ export const TitleDetailPage: React.FC = () => {
   useEffect(() => {
     let isMounted = true;
     setLoading(true);
+    setShowTrailer(false);
+    setVerifiedTrailers([]);
+    setExpandOverview(false);
+    verifiedForIdRef.current = null;
     window.scrollTo({ top: 0, behavior: 'smooth' });
 
     const saved = getProgress(mediaId);
-    setSelectedSeason(urlSeason > 0 ? urlSeason : (saved?.season || 1));
+    setSelectedSeason(urlSeason > 0 ? urlSeason : saved?.season || 1);
 
     tmdb.getTitleDetails(mediaType, mediaId).then((data) => {
       if (isMounted) {
@@ -86,14 +117,32 @@ export const TitleDetailPage: React.FC = () => {
     };
   }, [media, selectedSeason]);
 
-  // Dynamically load official trailer if missing from initial media payload
+  // Fetch multi-language & embed-verified trailers once per loaded title
   useEffect(() => {
-    if (!media || media.trailerUrl) return;
+    if (!media || verifiedForIdRef.current === media.id) return;
+    verifiedForIdRef.current = media.id;
 
     let isMounted = true;
-    tmdb.getTrailerForMedia(media.mediaType, media.id).then((url) => {
-      if (isMounted && url) {
-        setMedia((prev) => (prev ? { ...prev, trailerUrl: url } : prev));
+    const seed = media.trailers?.length
+      ? media.trailers
+      : extractYouTubeId(media.trailerUrl)
+      ? [
+          {
+            key: extractYouTubeId(media.trailerUrl),
+            name: 'Official Trailer',
+            type: 'Trailer',
+            official: true,
+          },
+        ]
+      : [];
+
+    if (seed.length > 0) {
+      setVerifiedTrailers(seed);
+    }
+
+    tmdb.getVerifiedTrailers(media.mediaType, media.id, seed).then((verified) => {
+      if (isMounted) {
+        setVerifiedTrailers(verified);
       }
     });
 
@@ -114,11 +163,18 @@ export const TitleDetailPage: React.FC = () => {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [showTrailer]);
 
+  // Reset iframe spinner when trailer modal opens
+  useEffect(() => {
+    if (showTrailer) {
+      setTrailerFrameLoaded(false);
+    }
+  }, [showTrailer]);
+
   const inWatchlist = media ? isInWatchlist(media.id) : false;
   const comingSoon = isComingSoon(media);
   const savedProgress = media ? getProgress(media.id) : undefined;
-  const bookmarkedSeason = urlSeason > 0 ? urlSeason : (savedProgress?.season || 1);
-  const bookmarkedEpisode = urlEpisode > 0 ? urlEpisode : (savedProgress?.episode || 0);
+  const bookmarkedSeason = urlSeason > 0 ? urlSeason : savedProgress?.season || 1;
+  const bookmarkedEpisode = urlEpisode > 0 ? urlEpisode : savedProgress?.episode || 0;
 
   // Scroll highlighted episode into view when arriving from Continue Watching with ?episode=
   useEffect(() => {
@@ -132,11 +188,6 @@ export const TitleDetailPage: React.FC = () => {
     }
   }, [loadingEpisodes, urlEpisode, episodes.length]);
 
-  const handleShare = () => {
-    navigator.clipboard.writeText(window.location.href);
-    setCopiedLink(true);
-    setTimeout(() => setCopiedLink(false), 2000);
-  };
 
   const handlePlayNow = async (episode?: Episode, stream?: StreamSource) => {
     if (!media || comingSoon) return;
@@ -146,7 +197,9 @@ export const TitleDetailPage: React.FC = () => {
     const epNum = episode
       ? episode.episodeNumber
       : isSeries
-      ? (bookmarkedEpisode > 0 ? bookmarkedEpisode : 1)
+      ? bookmarkedEpisode > 0
+        ? bookmarkedEpisode
+        : 1
       : 1;
 
     let chosenStream = stream;
@@ -178,9 +231,9 @@ export const TitleDetailPage: React.FC = () => {
   if (loading) {
     return (
       <div className="min-h-screen bg-[#07070a] flex items-center justify-center">
-        <div className="flex flex-col items-center gap-3 text-red-500 animate-pulse">
-          <Film className="w-10 h-10" />
-          <p className="text-xs font-mono tracking-widest text-zinc-400 uppercase">Loading title...</p>
+        <div className="flex flex-col items-center gap-3 animate-fade-in">
+          <Loader2 className="w-7 h-7 text-red-500 animate-spin" />
+          <p className="text-xs font-medium text-zinc-400">Loading title details...</p>
         </div>
       </div>
     );
@@ -189,12 +242,12 @@ export const TitleDetailPage: React.FC = () => {
   if (!media) {
     return (
       <div className="min-h-screen bg-[#07070a] flex flex-col items-center justify-center p-6 text-center animate-fade-in">
-        <Film className="w-12 h-12 text-red-500 mb-3 animate-pulse" />
-        <h2 className="text-xl font-bold text-white mb-2">Loading Cinema Catalog</h2>
-        <p className="text-xs text-zinc-400 mb-5">Connecting to the streaming network...</p>
+        <Film className="w-10 h-10 text-red-500 mb-3" />
+        <h2 className="text-xl font-bold text-white mb-2">Unable to load title</h2>
+        <p className="text-xs text-zinc-400 mb-5">Please check your connection and try again.</p>
         <button
           onClick={() => navigate('/')}
-          className="btn-cinema-red text-white px-6 py-2.5 rounded-full font-bold text-xs cursor-pointer"
+          className="btn-cinema-red text-white px-6 py-2.5 rounded-full font-semibold text-xs cursor-pointer"
         >
           Return to Browse
         </button>
@@ -203,169 +256,208 @@ export const TitleDetailPage: React.FC = () => {
   }
 
   const backdrop = media.backdropPath || media.posterPath;
+  const poster = media.posterPath || media.backdropPath;
   const seasonsCount = media.numberOfSeasons || 1;
-
-  // Extract authentic 11-char YouTube ID from any YouTube URL format
-  const extractYouTubeId = (url?: string): string => {
-    if (!url) return '';
-    const match = url.match(/(?:youtu\.be\/|youtube\.com\/(?:embed\/|v\/|watch\?v=|watch\?.+&v=))([\w-]{11})/);
-    if (match && match[1]) return match[1];
-    if (url.length === 11 && !url.includes('/') && !url.includes('.')) return url;
-    return '';
-  };
-
-  const trailerId = extractYouTubeId(media.trailerUrl);
+  const activeTrailer = verifiedTrailers[0] || null;
+  const trailerEmbedSrc = activeTrailer
+    ? `https://www.youtube.com/embed/${activeTrailer.key}?autoplay=1&rel=0&playsinline=1`
+    : '';
 
   return (
     <div className="min-h-screen bg-[#07070a] text-zinc-100 pb-20 font-sans select-none animate-fade-in">
-      {/* 1. Compact Full-Bleed Netflix Hero Header */}
-      <div className="relative w-full h-[60vh] min-h-[440px] max-h-[580px] flex items-end px-6 sm:px-12 lg:px-16 pb-8 overflow-hidden">
-        {/* Full Backdrop */}
+      {/* 1. Editorial Hero Banner with Framed Poster */}
+      <div className="relative w-full min-h-[540px] sm:h-[68vh] max-h-[680px] flex items-end px-6 sm:px-12 lg:px-16 pt-28 pb-10 overflow-hidden">
+        {/* Backdrop */}
         <div className="absolute inset-0 pointer-events-none select-none">
           <img
             src={backdrop}
             alt={media.title}
-            className="w-full h-full object-cover object-top filter brightness-[0.68] contrast-[1.12]"
+            className="w-full h-full object-cover object-[center_20%] filter brightness-[0.82] contrast-[1.06] saturate-[1.05]"
           />
-          {/* Gradients */}
-          <div className="absolute inset-0 bg-gradient-to-t from-[#07070a] via-[#07070a]/60 to-transparent" />
-          <div className="absolute inset-0 bg-gradient-to-r from-[#07070a] via-[#07070a]/80 to-transparent w-full md:w-3/4" />
+          <div className="absolute inset-y-0 left-0 w-full md:w-[68%] bg-[linear-gradient(90deg,rgba(7,7,10,0.96)_0%,rgba(7,7,10,0.78)_48%,rgba(7,7,10,0.2)_82%,transparent_100%)]" />
+          <div className="absolute inset-0 bg-[linear-gradient(0deg,#07070a_0%,rgba(7,7,10,0.55)_28%,transparent_65%)]" />
+          <div className="absolute top-0 inset-x-0 h-28 bg-gradient-to-b from-[#07070a]/75 to-transparent" />
         </div>
 
-        {/* Hero Title & Actions */}
-        <div className="relative z-10 max-w-3xl space-y-3.5">
-          {/* Metadata Badges */}
-          <div className="flex flex-wrap items-center gap-2 text-xs font-semibold">
-            {(!comingSoon || media.voteAverage > 0) && (
-              <span className="flex items-center gap-1 text-amber-400 bg-black/60 border border-white/10 px-2 py-0.5 rounded-full font-bold text-[11px]">
-                <Star className="w-3 h-3 fill-current" />
-                {media.voteAverage}
-              </span>
-            )}
-
-            <span className="font-mono text-zinc-300 bg-black/60 border border-white/10 px-2 py-0.5 rounded-full text-[11px]">
-              {comingSoon
-                ? formatReleaseDateLabel(media.releaseDate)
-                : media.releaseDate
-                ? media.releaseDate.slice(0, 4)
-                : '2026'}
-            </span>
-
-            {comingSoon && (
-              <span className="px-2.5 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-400/40 text-[10px] font-bold uppercase tracking-wider flex items-center gap-1">
-                <Calendar className="w-3 h-3" />
-                {getComingSoonPillLabel(media)}
-              </span>
-            )}
-
-            <span className="px-2 py-0.5 rounded-full bg-red-600/20 text-red-400 border border-red-500/30 text-[10px] font-bold">
-              {media.mediaType === 'movie' ? 'MOVIE' : `${seasonsCount} SEASONS`}
-            </span>
-
-            <span className="px-1.5 py-0.2 rounded border border-white/20 text-zinc-300 text-[10px] font-bold">
-              4K ULTRA HD
-            </span>
-
-            <span className="px-1.5 py-0.2 rounded border border-white/20 text-zinc-300 text-[10px] font-bold">
-              DOLBY 5.1
-            </span>
-
-            {media.runtime && (
-              <span className="text-zinc-300 flex items-center gap-1 text-xs">
-                <Clock className="w-3 h-3 text-zinc-400" />
-                {Math.floor(media.runtime / 60)}h {media.runtime % 60}m
-              </span>
-            )}
+        {/* Hero Foreground Container */}
+        <div className="relative z-10 max-w-7xl w-full mx-auto flex items-end gap-7 lg:gap-9">
+          {/* Desktop Framed Poster */}
+          <div className="hidden md:block w-44 lg:w-52 aspect-[2/3] rounded-2xl overflow-hidden bg-zinc-900 border border-white/15 shadow-[0_24px_60px_rgba(0,0,0,0.9)] shrink-0">
+            <img src={poster} alt={media.title} className="w-full h-full object-cover" />
           </div>
 
-          {/* Title */}
-          <h1 className="text-3xl sm:text-4xl md:text-5xl font-black text-white tracking-tight leading-none drop-shadow-md">
-            {media.title}
-          </h1>
+          {/* Title, Metadata, Synopsis & Actions */}
+          <div className="max-w-3xl space-y-4">
+            {/* Metadata Strip (only real fields) */}
+            <div className="flex flex-wrap items-center gap-2 text-xs font-semibold">
+              {(!comingSoon || media.voteAverage > 0) && (
+                <span className="inline-flex items-center gap-1 text-amber-400 bg-black/65 border border-white/12 px-2.5 py-0.5 rounded-full font-bold text-[11px] backdrop-blur-md">
+                  <Star className="w-3 h-3 fill-current" />
+                  {media.voteAverage}
+                </span>
+              )}
 
-          {/* Synopsis */}
-          <p className="text-zinc-300 text-xs sm:text-sm leading-relaxed max-w-2xl line-clamp-3">
-            {media.overview}
-          </p>
-
-          {/* Action Buttons */}
-          <div className="flex flex-wrap items-center gap-3 pt-1">
-            {comingSoon ? (
-              <button
-                type="button"
-                disabled
-                className="px-6 py-2.5 rounded-full bg-zinc-900/90 border border-amber-500/40 text-amber-300 font-bold text-xs sm:text-sm flex items-center gap-2 cursor-not-allowed opacity-90 shadow-lg"
-                title="This title has not been released yet"
-              >
-                <Calendar className="w-4 h-4" />
-                <span>{getComingSoonLabel(media)}</span>
-              </button>
-            ) : (
-              <button
-                onClick={() => handlePlayNow()}
-                className="btn-cinema-red text-white font-bold text-xs sm:text-sm px-6 py-2.5 rounded-full flex items-center gap-2 shadow-xl shadow-red-950/60 hover:scale-105 transition transform cursor-pointer"
-              >
-                <Play className="w-4 h-4 fill-current ml-0.5" />
-                {media.mediaType !== 'movie' && bookmarkedEpisode > 0
-                  ? `Watch S${bookmarkedSeason}:E${bookmarkedEpisode}`
-                  : 'Watch Now'}
-              </button>
-            )}
-
-            {trailerId && (
-              <button
-                onClick={() => setShowTrailer(true)}
-                className="px-4 py-2.5 rounded-full border border-amber-500/30 bg-amber-500/10 hover:bg-amber-500/20 hover:border-amber-400 text-xs sm:text-sm font-semibold flex items-center gap-2 text-amber-300 hover:text-white transition transform hover:scale-105 active:scale-95 cursor-pointer shadow-lg"
-                title={`Watch Official Trailer for ${media.title}`}
-              >
-                <Film className="w-4 h-4 text-amber-400" />
-                <span>Trailer</span>
-              </button>
-            )}
-
-            <button
-              onClick={() => (inWatchlist ? removeFromWatchlist(media.id) : addToWatchlist(media))}
-              className={`px-4 py-2.5 rounded-full border backdrop-blur-md text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer ${
-                inWatchlist
-                  ? 'bg-red-600 border-red-500 text-white'
-                  : 'bg-zinc-900/80 hover:bg-zinc-800 border-white/10 text-white'
-              }`}
-            >
-              {inWatchlist ? <Check className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
-              {inWatchlist ? 'In My List' : 'Add to My List'}
-            </button>
-
-            <button
-              onClick={handleShare}
-              className="p-2.5 rounded-full bg-zinc-900/80 hover:bg-zinc-800 border border-white/10 text-zinc-300 hover:text-white transition cursor-pointer"
-              title="Share Link"
-            >
-              <Share2 className="w-3.5 h-3.5" />
-            </button>
-
-            {copiedLink && (
-              <span className="text-[11px] text-emerald-400 font-bold animate-fade-in">
-                Link copied!
+              <span className="font-mono text-zinc-200 bg-black/65 border border-white/12 px-2.5 py-0.5 rounded-full text-[11px] backdrop-blur-md">
+                {comingSoon
+                  ? formatReleaseDateLabel(media.releaseDate)
+                  : media.releaseDate && media.releaseDate !== 'N/A'
+                  ? media.releaseDate.slice(0, 4)
+                  : '2026'}
               </span>
+
+              {comingSoon && (
+                <span className="px-2.5 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-400/40 text-[10px] font-bold uppercase tracking-wider inline-flex items-center gap-1">
+                  <Calendar className="w-3 h-3" />
+                  {getComingSoonPillLabel(media)}
+                </span>
+              )}
+
+              <span className="px-2.5 py-0.5 rounded-full bg-white/10 text-zinc-200 border border-white/15 text-[10px] font-bold uppercase tracking-wider">
+                {media.mediaType === 'movie'
+                  ? 'Movie'
+                  : media.mediaType === 'anime'
+                  ? `Anime · ${seasonsCount} ${seasonsCount === 1 ? 'Season' : 'Seasons'}`
+                  : `${seasonsCount} ${seasonsCount === 1 ? 'Season' : 'Seasons'}`}
+              </span>
+
+              {media.runtime && media.runtime > 0 && (
+                <span className="text-zinc-200 inline-flex items-center gap-1 text-xs font-medium [text-shadow:0_2px_8px_rgba(0,0,0,0.9)]">
+                  <Clock className="w-3.5 h-3.5 text-zinc-400" />
+                  {media.runtime >= 60
+                    ? `${Math.floor(media.runtime / 60)}h ${media.runtime % 60}m`
+                    : `${media.runtime}m`}
+                </span>
+              )}
+
+              {media.originalLanguage && (
+                <span className="px-2 py-0.5 rounded bg-black/55 border border-white/10 text-zinc-300 text-[10px] font-mono uppercase">
+                  {media.originalLanguage}
+                </span>
+              )}
+            </div>
+
+            {/* Title & Tagline */}
+            <div className="space-y-1.5">
+              <h1 className="text-3xl sm:text-5xl font-black text-white tracking-tight leading-[1.06] drop-shadow-xl">
+                {media.title}
+              </h1>
+              {media.tagline && (
+                <p className="text-xs sm:text-sm italic text-zinc-300/90 [text-shadow:0_2px_8px_rgba(0,0,0,0.9)]">
+                  &ldquo;{media.tagline}&rdquo;
+                </p>
+              )}
+            </div>
+
+            {/* Clickable Genre Pills */}
+            {media.genres && media.genres.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                {media.genres.map((genre) => (
+                  <button
+                    key={genre}
+                    type="button"
+                    onClick={() => navigate(`/search?genres=${encodeURIComponent(genreNameToKey(genre))}`)}
+                    className="px-2.5 py-0.5 rounded-full bg-white/[0.06] hover:bg-white/[0.14] border border-white/10 text-[11px] font-medium text-zinc-200 transition cursor-pointer"
+                  >
+                    {genre}
+                  </button>
+                ))}
+              </div>
             )}
+
+            {/* Overview */}
+            <div className="max-w-2xl">
+              <p
+                className={`text-zinc-200 text-xs sm:text-sm leading-relaxed [text-shadow:0_2px_10px_rgba(0,0,0,0.9)] ${
+                  expandOverview ? '' : 'line-clamp-3'
+                }`}
+              >
+                {media.overview}
+              </p>
+              {media.overview && media.overview.length > 200 && (
+                <button
+                  type="button"
+                  onClick={() => setExpandOverview((v) => !v)}
+                  className="text-[11px] font-semibold text-zinc-400 hover:text-white mt-1 cursor-pointer"
+                >
+                  {expandOverview ? 'Show less' : 'Read more'}
+                </button>
+              )}
+            </div>
+
+            {/* Action Bar */}
+            <div className="flex flex-wrap items-center gap-2.5 pt-1">
+              {comingSoon ? (
+                <button
+                  type="button"
+                  disabled
+                  className="px-6 py-2.5 rounded-full bg-zinc-900/90 border border-amber-500/40 text-amber-300 font-bold text-xs sm:text-sm inline-flex items-center gap-2 cursor-not-allowed opacity-90 shadow-lg"
+                  title="This title has not been released digitally yet"
+                >
+                  <Calendar className="w-4 h-4" />
+                  <span>{getComingSoonLabel(media)}</span>
+                </button>
+              ) : (
+                <button
+                  onClick={() => handlePlayNow()}
+                  className="btn-cinema-red text-white font-bold text-xs sm:text-sm px-6 py-2.5 rounded-full inline-flex items-center gap-2 shadow-xl shadow-red-950/60 hover:scale-[1.03] active:scale-95 transition cursor-pointer"
+                >
+                  <Play className="w-4 h-4 fill-current ml-0.5" />
+                  {media.mediaType !== 'movie' && bookmarkedEpisode > 0
+                    ? `Watch S${bookmarkedSeason}:E${bookmarkedEpisode}`
+                    : 'Watch Now'}
+                </button>
+              )}
+
+              {activeTrailer && (
+                <button
+                  onClick={() => setShowTrailer(true)}
+                  className="px-5 py-2.5 rounded-full border border-white/15 bg-white/[0.08] hover:bg-white/[0.15] backdrop-blur-md text-xs sm:text-sm font-semibold inline-flex items-center gap-2 text-white transition hover:scale-[1.03] active:scale-95 cursor-pointer shadow-lg"
+                  title={`Watch Official Trailer for ${media.title}`}
+                >
+                  <Film className="w-4 h-4 text-zinc-200" />
+                  <span>Watch Trailer</span>
+                </button>
+              )}
+
+              <button
+                onClick={() => (inWatchlist ? removeFromWatchlist(media.id) : addToWatchlist(media))}
+                className={`px-4 py-2.5 rounded-full border backdrop-blur-md text-xs font-semibold inline-flex items-center gap-1.5 transition cursor-pointer ${
+                  inWatchlist
+                    ? 'bg-red-600/20 border-red-500/60 text-white'
+                    : 'bg-zinc-900/80 hover:bg-zinc-800 border-white/12 text-zinc-200 hover:text-white'
+                }`}
+              >
+                {inWatchlist ? <Check className="w-3.5 h-3.5 text-red-400" /> : <Plus className="w-3.5 h-3.5" />}
+                {inWatchlist ? 'In My List' : 'My List'}
+              </button>
+
+              <button
+                onClick={() => setShowShareModal(true)}
+                className="p-2.5 rounded-full bg-zinc-900/80 hover:bg-zinc-800 border border-white/12 text-zinc-300 hover:text-white transition cursor-pointer"
+                title="Suggest to a friend or share"
+              >
+                <Share2 className="w-3.5 h-3.5" />
+              </button>
+            </div>
           </div>
         </div>
       </div>
 
-      {/* Main Body Content Container */}
-      <div className="max-w-7xl mx-auto px-6 sm:px-12 space-y-8 pt-4">
-        {/* Full Episode & Season Browser (For Series & Anime) */}
+      {/* Main Content Body */}
+      <div className="max-w-7xl mx-auto px-6 sm:px-12 space-y-10 pt-6">
+        {/* Episode & Season Browser (For Series & Anime) */}
         {media.mediaType !== 'movie' && (
-          <div className="space-y-4">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-white/5 pb-3">
+          <section className="space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-white/8 pb-3">
               <div>
-                <h2 className="text-xl font-bold text-white tracking-tight font-sans">
-                  Episodes & Chapters
+                <h2 className="text-lg sm:text-xl font-bold text-white tracking-tight">
+                  Episodes
                 </h2>
-                <p className="text-[11px] text-zinc-400 mt-0.5">Click any episode to start streaming immediately</p>
+                <p className="text-xs text-zinc-400 mt-0.5">
+                  Select any released episode to start playing
+                </p>
               </div>
 
-              {/* Season Dropdown - Opens Downwards with Netflix Theme */}
               <SeasonDropdown
                 seasonsCount={seasonsCount}
                 selectedSeason={selectedSeason}
@@ -374,9 +466,11 @@ export const TitleDetailPage: React.FC = () => {
               />
             </div>
 
-            {/* Episode List Cards (Netflix Style with compact layout & progress) */}
             {loadingEpisodes ? (
-              <div className="p-6 text-center text-zinc-500 text-xs">Loading season episodes...</div>
+              <div className="py-10 flex items-center justify-center gap-2 text-zinc-400 text-xs">
+                <Loader2 className="w-4 h-4 animate-spin text-red-500" />
+                <span>Loading episodes...</span>
+              </div>
             ) : (
               <div className="space-y-2.5">
                 {episodes.map((ep) => {
@@ -394,17 +488,17 @@ export const TitleDetailPage: React.FC = () => {
                       onClick={() => {
                         if (!epUpcoming) handlePlayNow(ep);
                       }}
-                      className={`group p-3 rounded-xl border transition flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 ${
+                      className={`group p-3.5 rounded-2xl border transition flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 ${
                         epUpcoming
-                          ? 'bg-zinc-900/25 border-white/5 opacity-75 cursor-not-allowed'
+                          ? 'bg-zinc-900/25 border-white/5 opacity-70 cursor-not-allowed'
                           : isBookmarkedEp
-                          ? 'bg-red-950/20 hover:bg-red-950/30 border-red-500/60 shadow-[0_0_20px_rgba(229,9,20,0.15)] cursor-pointer'
-                          : 'bg-zinc-900/40 hover:bg-zinc-900/90 border-white/5 hover:border-red-600/40 cursor-pointer'
+                          ? 'bg-red-950/20 hover:bg-red-950/30 border-red-500/50 cursor-pointer'
+                          : 'bg-[#0d0d13] hover:bg-[#13131c] border-white/8 hover:border-white/20 cursor-pointer'
                       }`}
                     >
-                      <div className="flex items-start gap-3.5 flex-1">
-                        {/* Episode Still / Thumbnail */}
-                        <div className="relative w-28 sm:w-36 aspect-video rounded-lg overflow-hidden bg-zinc-800 flex-shrink-0">
+                      <div className="flex items-start gap-4 flex-1 min-w-0">
+                        {/* Episode Still */}
+                        <div className="relative w-32 sm:w-40 aspect-video rounded-xl overflow-hidden bg-zinc-900 flex-shrink-0 border border-white/8">
                           <img
                             src={ep.stillPath || backdrop}
                             alt={ep.name}
@@ -413,49 +507,54 @@ export const TitleDetailPage: React.FC = () => {
                             }`}
                           />
                           {!epUpcoming && (
-                            <div className="absolute inset-0 bg-black/30 group-hover:bg-black/10 flex items-center justify-center transition">
+                            <div className="absolute inset-0 bg-black/25 group-hover:bg-black/10 flex items-center justify-center transition">
                               <div className="p-2 rounded-full btn-cinema-red text-white opacity-0 group-hover:opacity-100 transition transform scale-75 group-hover:scale-100 shadow-lg">
-                                <Play className="w-3 h-3 fill-current ml-0.5" />
+                                <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
                               </div>
                             </div>
                           )}
                         </div>
 
-                        {/* Episode Info */}
-                        <div className="space-y-0.5">
+                        {/* Episode Metadata */}
+                        <div className="space-y-1 min-w-0">
                           <div className="flex items-center gap-2 flex-wrap">
                             <span className="text-[11px] font-mono font-bold text-red-500">
-                              EP {ep.episodeNumber}
+                              E{String(ep.episodeNumber).padStart(2, '0')}
                             </span>
-                            <h4 className={`text-xs sm:text-sm font-bold text-white transition ${!epUpcoming ? 'group-hover:text-red-400' : ''}`}>
+                            <h4
+                              className={`text-sm font-bold text-white transition ${
+                                !epUpcoming ? 'group-hover:text-red-400' : ''
+                              }`}
+                            >
                               {ep.name}
                             </h4>
                             {epUpcoming && (
-                              <span className="px-2 py-0.5 rounded-full bg-amber-500/20 border border-amber-400/40 text-amber-300 text-[9px] font-bold uppercase tracking-wider flex items-center gap-1">
+                              <span className="px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-400/35 text-amber-300 text-[10px] font-semibold inline-flex items-center gap-1">
                                 <Calendar className="w-2.5 h-2.5" />
-                                {ep.airDate ? `Airs ${formatShortReleaseDate(ep.airDate)}` : 'Coming Soon'}
+                                {ep.airDate
+                                  ? `Airs ${formatShortReleaseDate(ep.airDate)}`
+                                  : 'Coming Soon'}
                               </span>
                             )}
                             {isBookmarkedEp && (
-                              <span className="px-2 py-0.5 rounded-full bg-red-600/90 text-white text-[9px] font-bold uppercase tracking-wider">
+                              <span className="px-2 py-0.5 rounded-full bg-red-600 text-white text-[10px] font-bold uppercase tracking-wider">
                                 Last Watched
                               </span>
                             )}
                           </div>
-                          <p className="text-[11px] text-zinc-400 line-clamp-2 leading-relaxed">
+                          <p className="text-xs text-zinc-400 line-clamp-2 leading-relaxed">
                             {ep.overview}
                           </p>
-                          {ep.runtime && (
-                            <span className="text-[10px] text-zinc-500 font-mono">
-                              {ep.runtime}m
-                            </span>
-                          )}
+                          <div className="flex items-center gap-2.5 text-[11px] text-zinc-500 font-mono">
+                            {ep.runtime && <span>{ep.runtime}m</span>}
+                            {ep.airDate && <span>· {ep.airDate}</span>}
+                          </div>
                         </div>
                       </div>
 
                       {!epUpcoming && (
-                        <div className="hidden sm:flex items-center text-xs font-bold text-red-500 opacity-0 group-hover:opacity-100 transition pr-2">
-                          Play Episode →
+                        <div className="hidden sm:flex items-center text-xs font-semibold text-zinc-400 group-hover:text-white transition pr-2 shrink-0">
+                          Play
                         </div>
                       )}
                     </div>
@@ -463,92 +562,123 @@ export const TitleDetailPage: React.FC = () => {
                 })}
               </div>
             )}
-          </div>
+          </section>
         )}
 
-        {/* Cast & Crew Carousel */}
+        {/* Cast Portrait Strip (Click any actor to view bio & filmography) */}
         {media.credits?.cast && media.credits.cast.length > 0 && (
-          <div className="space-y-3">
-            <h2 className="text-lg font-bold text-white tracking-tight font-sans border-b border-white/5 pb-2">
-              Cast & Creatives
+          <section className="space-y-4">
+            <h2 className="text-lg font-bold text-white tracking-tight border-b border-white/8 pb-2.5">
+              Top Cast
             </h2>
-            <div className="flex items-start gap-4 overflow-x-auto pb-2 scrollbar-none">
+            <div className="flex items-stretch gap-3.5 overflow-x-auto pb-2 scrollbar-none">
               {media.credits.cast.map((actor) => (
-                <div key={actor.id} className="flex-shrink-0 w-24 text-center space-y-1.5">
-                  <div className="w-16 h-16 mx-auto rounded-full overflow-hidden bg-zinc-800 border-2 border-white/10">
-                    <img
-                      src={actor.profilePath || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=200&q=80'}
-                      alt={actor.name}
-                      className="w-full h-full object-cover"
-                    />
+                <button
+                  type="button"
+                  key={actor.id}
+                  onClick={() => navigate(`/person/${actor.id}`)}
+                  className="group flex-shrink-0 w-28 sm:w-32 text-left rounded-xl overflow-hidden bg-[#0d0d13] hover:bg-[#14141e] border border-white/8 hover:border-red-500/50 transition-all duration-200 hover:-translate-y-0.5 cursor-pointer"
+                >
+                  <div className="relative aspect-[3/4] w-full bg-zinc-900 overflow-hidden">
+                    {actor.profilePath ? (
+                      <img
+                        src={actor.profilePath}
+                        alt={actor.name}
+                        className="w-full h-full object-cover object-top group-hover:scale-105 transition-transform duration-300"
+                      />
+                    ) : (
+                      <div className="w-full h-full flex items-center justify-center bg-zinc-900 text-zinc-500 text-xl font-bold">
+                        {actor.name?.charAt(0) || '?'}
+                      </div>
+                    )}
+                    <div className="absolute inset-x-0 bottom-0 h-10 bg-gradient-to-t from-[#0d0d13] to-transparent" />
                   </div>
-                  <div>
-                    <h5 className="text-[11px] font-bold text-white truncate">{actor.name}</h5>
-                    <p className="text-[10px] text-zinc-400 truncate">{actor.character}</p>
+                  <div className="p-2.5 pt-1 space-y-0.5">
+                    <h5 className="text-xs font-semibold text-white group-hover:text-red-400 transition truncate">
+                      {actor.name}
+                    </h5>
+                    <p className="text-[11px] text-zinc-400 truncate">{actor.character}</p>
                   </div>
-                </div>
+                </button>
               ))}
             </div>
-          </div>
+          </section>
         )}
 
-        {/* More Like This (Recommendations) */}
+        {/* More Like This */}
         {media.recommendations && media.recommendations.length > 0 && (
-          <div className="space-y-3">
-            <h2 className="text-lg font-bold text-white tracking-tight font-sans border-b border-white/5 pb-2">
+          <section className="space-y-4">
+            <h2 className="text-lg font-bold text-white tracking-tight border-b border-white/8 pb-2.5">
               More Like This
             </h2>
             <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4">
               {media.recommendations.map((rec) => (
-                <div key={rec.id} className="block">
-                  <MediaCard media={rec} />
-                </div>
+                <MediaCard key={rec.id} media={rec} />
               ))}
             </div>
-          </div>
+          </section>
         )}
       </div>
 
-      {/* Official YouTube Trailer Modal */}
-      {showTrailer && trailerId && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/95 backdrop-blur-2xl animate-fade-in"
-          onClick={() => setShowTrailer(false)}
-        >
+      {/* Clean Full-Viewport Portaled YouTube Trailer Lightbox */}
+      {showTrailer &&
+        activeTrailer &&
+        createPortal(
           <div
-            className="relative w-full max-w-4xl aspect-video rounded-3xl overflow-hidden shadow-[0_0_60px_rgba(229,9,20,0.3)] border border-white/20 bg-black flex flex-col justify-between"
-            onClick={(e) => e.stopPropagation()}
+            className="fixed inset-0 z-[9999] flex items-center justify-center p-4 sm:p-8 bg-black/92 backdrop-blur-2xl animate-fade-in"
+            onClick={() => setShowTrailer(false)}
           >
-            {/* Top Bar with Movie Name + Official Trailer Badge */}
-            <div className="absolute top-4 left-5 z-20 flex items-center gap-2.5 pointer-events-none select-none">
-              <div className="px-3 py-1 rounded-full bg-red-600/90 text-white text-[11px] font-bold uppercase tracking-wider shadow-lg flex items-center gap-1.5 backdrop-blur-md">
-                <Film className="w-3.5 h-3.5" />
-                <span>Official Trailer</span>
-              </div>
-              <h3 className="text-white text-sm sm:text-base font-bold drop-shadow truncate max-w-sm sm:max-w-md hidden sm:block">
-                {media.title}
-              </h3>
-            </div>
-
-            {/* Close Button */}
-            <button
-              onClick={() => setShowTrailer(false)}
-              className="absolute top-4 right-4 z-20 p-2.5 rounded-full bg-black/80 hover:bg-red-600 text-white transition transform hover:scale-105 cursor-pointer shadow-xl border border-white/15"
-              title="Close Trailer (Esc)"
+            <div
+              className="relative w-full max-w-5xl max-h-[85vh] aspect-video"
+              onClick={(e) => e.stopPropagation()}
             >
-              <X className="w-5 h-5" />
-            </button>
+              {/* Minimal Floating Top Bar Outside/Above Player Edge */}
+              <div className="absolute -top-11 left-0 right-0 flex items-center justify-between gap-3 px-1">
+                <p className="text-xs sm:text-sm font-semibold text-zinc-200 truncate">
+                  {media.title} &mdash; Official Trailer
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setShowTrailer(false)}
+                  className="w-8 h-8 rounded-full bg-zinc-900/90 hover:bg-red-600 border border-white/20 text-zinc-200 hover:text-white flex items-center justify-center transition cursor-pointer shrink-0"
+                  title="Close Trailer (Esc)"
+                  aria-label="Close trailer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
 
-            {/* YouTube Player Embed */}
-            <iframe
-              src={`https://www.youtube-nocookie.com/embed/${trailerId}?autoplay=1&rel=0&modestbranding=1&enablejsapi=1`}
-              title={`${media.title} Official Trailer`}
-              className="w-full h-full border-0"
-              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-              allowFullScreen
-            />
-          </div>
-        </div>
+              {/* Clean Full-Bleed 16:9 YouTube Player */}
+              <div className="relative w-full h-full rounded-2xl overflow-hidden shadow-[0_30px_90px_rgba(0,0,0,0.98)] border border-white/15 bg-black">
+                {!trailerFrameLoaded && (
+                  <div className="absolute inset-0 flex flex-col items-center justify-center gap-2.5 text-zinc-400 pointer-events-none">
+                    <Loader2 className="w-7 h-7 text-red-500 animate-spin" />
+                    <span className="text-xs font-medium">Loading trailer...</span>
+                  </div>
+                )}
+
+                <iframe
+                  key={activeTrailer.key}
+                  src={trailerEmbedSrc}
+                  title={`${media.title} Official Trailer`}
+                  className="relative z-10 w-full h-full border-0"
+                  referrerPolicy="strict-origin-when-cross-origin"
+                  onLoad={() => setTrailerFrameLoaded(true)}
+                  allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                  allowFullScreen
+                />
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
+
+      {media && (
+        <ShareSuggestModal
+          isOpen={showShareModal}
+          onClose={() => setShowShareModal(false)}
+          media={media}
+        />
       )}
     </div>
   );

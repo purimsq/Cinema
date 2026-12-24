@@ -21,7 +21,7 @@ import {
 import { useCinemaStore } from '../store/useCinemaStore';
 import { StreamSource, Episode } from '../types/cinema';
 import { tmdb } from '../services/tmdb';
-import { streamResolver, EMBED_SERVERS } from '../services/streamResolver';
+import { streamResolver } from '../services/streamResolver';
 import { SeasonDropdown } from './SeasonDropdown';
 import Hls from 'hls.js';
 
@@ -49,6 +49,7 @@ export const VideoPlayer: React.FC = () => {
   const settingsMenuRef = useRef<HTMLDivElement | null>(null);
   const timeoutRef = useRef<number | null>(null);
   const seekTimeoutRef = useRef<number | null>(null);
+  const advancingNextRef = useRef<boolean>(false);
   const playNextRef = useRef<() => void>(() => {});
 
   const [isPlaying, setIsPlaying] = useState<boolean>(true);
@@ -64,6 +65,8 @@ export const VideoPlayer: React.FC = () => {
   const [showEpisodeDrawer, setShowEpisodeDrawer] = useState<boolean>(false);
   const [drawerSeason, setDrawerSeason] = useState<number>(1);
   const [seasonEpisodes, setSeasonEpisodes] = useState<Episode[]>([]);
+  const [playingEpisodes, setPlayingEpisodes] = useState<Episode[]>([]);
+  const [embedNearEnd, setEmbedNearEnd] = useState<boolean>(false);
   const [seekFeedback, setSeekFeedback] = useState<'forward' | 'rewind' | null>(null);
   const [playPauseFeedback, setPlayPauseFeedback] = useState<'play' | 'pause' | null>(null);
   const [availableStreams, setAvailableStreams] = useState<StreamSource[]>([]);
@@ -92,6 +95,12 @@ export const VideoPlayer: React.FC = () => {
       (window.innerWidth >= window.screen.availWidth - 20 ||
         window.innerHeight >= window.screen.availHeight - 20 ||
         Boolean(document.fullscreenElement)));
+
+  // Electron window buttons (— □ ×) sit at top-right when not maximized/fullscreen
+  const showElectronChrome =
+    typeof window !== 'undefined' &&
+    Boolean(window.electronAPI?.isElectron) &&
+    !isEffectivelyMaximized;
 
   // HLS.js streaming & Quality state
   const hlsRef = useRef<Hls | null>(null);
@@ -125,10 +134,12 @@ export const VideoPlayer: React.FC = () => {
     if (activeItem && isPlayerOpen) {
       setDrawerSeason(playerSeason || 1);
       setIsPlaying(true);
+      setEmbedNearEnd(false);
+      advancingNextRef.current = false;
     }
   }, [activeItem?.id, activeEpisode?.episodeNumber, playerSeason, isPlayerOpen]);
 
-  // Fetch season episodes if TV show so user can switch episodes inside the player
+  // Fetch season episodes for drawer browsing + active playing season (kept separate so peeking another season never breaks Play Next)
   useEffect(() => {
     if (activeItem && activeItem.mediaType !== 'movie' && isPlayerOpen) {
       tmdb.getSeasonEpisodes(activeItem.id, drawerSeason).then((eps) => {
@@ -137,7 +148,18 @@ export const VideoPlayer: React.FC = () => {
     }
   }, [activeItem?.id, activeItem?.mediaType, drawerSeason, isPlayerOpen]);
 
-  // Resolve available streams (VidLink & VidSrc) when player opens or active episode/season changes
+  useEffect(() => {
+    const activeSeasonNum = playerSeason || 1;
+    if (activeItem && activeItem.mediaType !== 'movie' && isPlayerOpen) {
+      tmdb.getSeasonEpisodes(activeItem.id, activeSeasonNum).then((eps) => {
+        setPlayingEpisodes(eps);
+      });
+    } else {
+      setPlayingEpisodes([]);
+    }
+  }, [activeItem?.id, activeItem?.mediaType, playerSeason, isPlayerOpen]);
+
+  // Resolve available streams (VidLink & VidSrc) when player opens or episode changes
   useEffect(() => {
     if (activeItem && isPlayerOpen) {
       const epNum = activeEpisode?.episodeNumber || 1;
@@ -153,13 +175,15 @@ export const VideoPlayer: React.FC = () => {
     }
   }, [activeItem?.id, activeEpisode?.episodeNumber, playerSeason, isPlayerOpen, settings]);
 
-  // Listen to VidLink ended event for Auto-Play Next Episode (no timestamp/timer tracking)
+  // Listen to VidLink events for Auto-Play Next Episode and near-end prompt (no saved timestamps)
   useEffect(() => {
     const handleMessage = (event: MessageEvent) => {
       if (!event.origin.includes('vidlink.pro')) return;
       if (event.data?.type === 'PLAYER_EVENT' && event.data.data) {
-        const { event: evt } = event.data.data;
-        if (evt === 'ended' || evt === 'completed') {
+        const { event: evt, currentTime: evtTime, duration: evtDuration } = event.data.data;
+        if (evt === 'timeupdate' && typeof evtDuration === 'number' && evtDuration > 60 && typeof evtTime === 'number') {
+          setEmbedNearEnd(evtDuration - evtTime <= 25);
+        } else if (evt === 'ended' || evt === 'completed') {
           if (activeItem && settings.autoPlayNext && activeItem.mediaType !== 'movie') {
             playNextRef.current?.();
           }
@@ -524,30 +548,48 @@ export const VideoPlayer: React.FC = () => {
     triggerSeekFeedback('forward');
   };
 
-  const handleSelectEpisode = (ep: Episode, targetSeason: number = drawerSeason) => {
-    const updatedStreams = EMBED_SERVERS.map((server) => ({
-      id: `${server.id}-${activeItem.id}-${targetSeason}-${ep.episodeNumber}`,
-      name: `${server.name}`,
-      quality: '4K',
-      url: server.buildTvUrl(activeItem.id, targetSeason, ep.episodeNumber),
-      provider: server.provider,
-      size: server.badge,
-      seeds: 9999,
-      isCached: true,
-      isEmbed: true,
-    }));
+  const handleSelectEpisode = async (ep: Episode, targetSeason: number = drawerSeason) => {
+    const updatedStreams = await streamResolver.resolveStreams(
+      activeItem,
+      settings,
+      targetSeason,
+      ep.episodeNumber
+    );
 
     const matchedStream =
       updatedStreams.find((s) => s.provider === currentStream?.provider) || updatedStreams[0];
+    setAvailableStreams(updatedStreams);
     openPlayer(activeItem, ep, matchedStream, null, targetSeason);
     setShowEpisodeDrawer(false);
   };
 
-  const handlePlayNextEpisode = () => {
-    if (!activeEpisode || seasonEpisodes.length === 0) return;
-    const currentIndex = seasonEpisodes.findIndex((e) => e.episodeNumber === activeEpisode.episodeNumber);
-    if (currentIndex >= 0 && currentIndex < seasonEpisodes.length - 1) {
-      handleSelectEpisode(seasonEpisodes[currentIndex + 1], drawerSeason);
+  const handlePlayNextEpisode = async () => {
+    if (!activeItem || activeItem.mediaType === 'movie' || advancingNextRef.current) return;
+    const currentSeason = playerSeason || 1;
+    const currentEpNum = activeEpisode?.episodeNumber || 1;
+    const list = playingEpisodes.length > 0 ? playingEpisodes : seasonEpisodes;
+    const currentIndex = list.findIndex((e) => e.episodeNumber === currentEpNum);
+
+    if (currentIndex >= 0 && currentIndex < list.length - 1) {
+      advancingNextRef.current = true;
+      await handleSelectEpisode(list[currentIndex + 1], currentSeason);
+      return;
+    }
+
+    // Roll over to Episode 1 of the next season when finishing the season finale
+    const totalSeasons = activeItem.numberOfSeasons || 1;
+    if (currentSeason < totalSeasons) {
+      advancingNextRef.current = true;
+      const nextSeason = currentSeason + 1;
+      const nextSeasonEps = await tmdb.getSeasonEpisodes(activeItem.id, nextSeason);
+      const firstEp: Episode = nextSeasonEps[0] || {
+        episodeNumber: 1,
+        name: 'Episode 1',
+        overview: '',
+        stillPath: activeItem.backdropPath || activeItem.posterPath,
+        airDate: '',
+      };
+      await handleSelectEpisode(firstEp, nextSeason);
     }
   };
   playNextRef.current = handlePlayNextEpisode;
@@ -555,6 +597,22 @@ export const VideoPlayer: React.FC = () => {
   const isNearEnd = duration > 30 && duration - currentTime <= 20;
   const isIntroRange = currentTime >= 10 && currentTime <= 95;
   const seasonsCount = activeItem.numberOfSeasons || 1;
+  const activeSeasonNum = playerSeason || 1;
+  const activeEpNum = activeEpisode?.episodeNumber || 1;
+  const activeSeasonList = playingEpisodes.length > 0 ? playingEpisodes : seasonEpisodes;
+  const activeEpIndex = activeSeasonList.findIndex((e) => e.episodeNumber === activeEpNum);
+  const nextEpisodeInSeason =
+    activeEpIndex >= 0 && activeEpIndex < activeSeasonList.length - 1
+      ? activeSeasonList[activeEpIndex + 1]
+      : null;
+  const hasNextSeason = activeSeasonNum < seasonsCount;
+  const hasNextEpisode =
+    activeItem.mediaType !== 'movie' && (Boolean(nextEpisodeInSeason) || hasNextSeason);
+  const nextEpisodeLabel = nextEpisodeInSeason
+    ? `S${activeSeasonNum}:E${nextEpisodeInSeason.episodeNumber}`
+    : hasNextSeason
+    ? `S${activeSeasonNum + 1}:E1`
+    : '';
 
   return createPortal(
     <div
@@ -670,14 +728,16 @@ export const VideoPlayer: React.FC = () => {
         </button>
       )}
 
-      {/* Next Episode Prompt when < 20s left (Native Player only) */}
-      {!isEmbedMode && isNearEnd && activeItem.mediaType !== 'movie' && (
+      {/* Next Episode Prompt near end (Native OR VidLink Embed) */}
+      {((!isEmbedMode && isNearEnd) || (isEmbedMode && embedNearEnd)) && hasNextEpisode && (
         <button
           onClick={handlePlayNextEpisode}
-          className="absolute bottom-28 right-8 z-40 px-5 py-2.5 rounded-xl btn-cinema-red text-white text-xs font-bold shadow-2xl transition transform hover:scale-105 flex items-center gap-2 cursor-pointer animate-bounce"
+          className={`fixed ${
+            isEmbedMode ? 'bottom-16 right-6' : 'bottom-28 right-8'
+          } z-40 px-4 py-2 rounded-full btn-cinema-red text-white text-xs font-bold shadow-2xl transition transform hover:scale-105 flex items-center gap-2 cursor-pointer`}
         >
           <SkipForward className="w-3.5 h-3.5 fill-current" />
-          Next Episode in {Math.max(1, Math.round(duration - currentTime))}s
+          <span>Up Next · {nextEpisodeLabel}</span>
         </button>
       )}
 
@@ -696,8 +756,12 @@ export const VideoPlayer: React.FC = () => {
           showEpisodeDrawer ? 'translate-x-0' : 'translate-x-full pointer-events-none'
         }`}
       >
-        {/* Drawer Header */}
-        <div className="p-4 border-b border-white/10 flex items-center justify-between bg-zinc-950/60">
+        {/* Drawer Header (cleared below Electron top window controls when windowed) */}
+        <div
+          className={`px-4 pb-4 ${
+            showElectronChrome ? 'pt-11' : 'pt-4'
+          } border-b border-white/10 flex items-center justify-between bg-zinc-950/60`}
+        >
           <div className="flex items-center gap-2">
             <Film className="w-4 h-4 text-red-500" />
             <h3 className="font-bold text-sm text-white font-sans">Episodes</h3>
@@ -799,10 +863,10 @@ export const VideoPlayer: React.FC = () => {
             : 'bg-gradient-to-b from-black/90 via-transparent to-transparent'
         }`}
       >
-        {/* Top Compact Header Bar */}
+        {/* Top Compact Header Bar (clears Electron — □ × buttons when windowed) */}
         <div
-          className={`p-4 sm:p-5 ${
-            !isEffectivelyMaximized ? 'pr-36' : ''
+          className={`px-4 sm:px-5 pb-4 sm:pb-5 ${
+            showElectronChrome ? 'pt-11 sm:pt-12' : 'pt-4 sm:pt-5'
           } flex items-center justify-between pointer-events-auto z-30 flex-shrink-0`}
         >
           {/* Left: Close Button + Server Pill (Next to Movie Name) + Movie Title */}
@@ -892,8 +956,23 @@ export const VideoPlayer: React.FC = () => {
             </h2>
           </div>
 
-          {/* Right: Episode Pill */}
+          {/* Right: Next Episode Quick Pill + Episodes Pill */}
           <div className="flex items-center gap-2.5">
+            {hasNextEpisode && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  handlePlayNextEpisode();
+                }}
+                className="group px-3.5 py-2 rounded-full text-xs font-bold flex items-center gap-1.5 border bg-[#121218]/95 hover:bg-red-600 text-white border-white/15 hover:border-red-500 transition-all duration-200 cursor-pointer shadow-lg select-none"
+                title={`Play Next Episode (${nextEpisodeLabel})`}
+              >
+                <SkipForward className="w-3.5 h-3.5 text-red-500 group-hover:text-white transition-colors" />
+                <span>Next {nextEpisodeLabel}</span>
+              </button>
+            )}
+
             {activeItem.mediaType !== 'movie' && (
               <button
                 type="button"

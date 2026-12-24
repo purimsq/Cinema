@@ -44,6 +44,35 @@ service cloud.firestore {
         && (!('watchHistory' in data) || (data.watchHistory is list && data.watchHistory.size() <= 100));
     }
 
+    function pairDocId(uidA, uidB) {
+      return uidA < uidB ? (uidA + '_' + uidB) : (uidB + '_' + uidA);
+    }
+
+    function areFriends(uidA, uidB) {
+      return exists(/databases/$(database)/documents/friendships/$(pairDocId(uidA, uidB)))
+        && get(/databases/$(database)/documents/friendships/$(pairDocId(uidA, uidB))).data.status == 'accepted';
+    }
+
+    function isValidMediaSnapshot(m) {
+      return m is map
+        && m.keys().hasOnly([
+          'id',
+          'mediaType',
+          'title',
+          'posterPath',
+          'backdropPath',
+          'releaseDate',
+          'voteAverage'
+        ])
+        && m.id is int
+        && m.mediaType in ['movie', 'tv', 'anime']
+        && m.title is string && m.title.size() > 0 && m.title.size() <= 300
+        && isOptionalStringOrNull(m, 'posterPath', 1024)
+        && isOptionalStringOrNull(m, 'backdropPath', 1024)
+        && isOptionalStringOrNull(m, 'releaseDate', 32)
+        && (!('voteAverage' in m) || m.voteAverage is number);
+    }
+
     // User profile, Watchlist, and Continue Watching history
     match /users/{userId} {
       allow get: if isOwner(userId);
@@ -58,6 +87,97 @@ service cloud.firestore {
         && (!('createdAt' in resource.data) || request.resource.data.createdAt == resource.data.createdAt);
 
       allow delete: if isOwner(userId);
+    }
+
+    // Safe exact-email friend lookup directory (no collection listing allowed)
+    match /userDirectory/{emailKey} {
+      allow get: if isSignedIn();
+      allow list: if false;
+
+      allow create, update: if isSignedIn()
+        && request.resource.data.keys().hasOnly(['uid', 'email', 'displayName', 'photoURL', 'updatedAt'])
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.email is string
+        && request.resource.data.email == emailKey
+        && isOptionalStringOrNull(request.resource.data, 'displayName', 120)
+        && isOptionalStringOrNull(request.resource.data, 'photoURL', 2048)
+        && isOptionalTimestamp(request.resource.data, 'updatedAt');
+
+      allow delete: if false;
+    }
+
+    // Mutual friendships & friend requests (pairId = sorted uidA_uidB)
+    match /friendships/{pairId} {
+      allow read: if isSignedIn() && request.auth.uid in resource.data.users;
+
+      allow create: if isSignedIn()
+        && request.resource.data.keys().hasOnly([
+          'users',
+          'requesterUid',
+          'recipientUid',
+          'status',
+          'profiles',
+          'createdAt',
+          'updatedAt'
+        ])
+        && request.resource.data.users is list
+        && request.resource.data.users.size() == 2
+        && request.resource.data.requesterUid == request.auth.uid
+        && request.resource.data.requesterUid != request.resource.data.recipientUid
+        && request.resource.data.requesterUid in request.resource.data.users
+        && request.resource.data.recipientUid in request.resource.data.users
+        && pairId == pairDocId(request.resource.data.requesterUid, request.resource.data.recipientUid)
+        && request.resource.data.status == 'pending'
+        && request.resource.data.profiles is map
+        && isOptionalTimestamp(request.resource.data, 'createdAt')
+        && isOptionalTimestamp(request.resource.data, 'updatedAt');
+
+      allow update: if isSignedIn()
+        && request.auth.uid in resource.data.users
+        && request.auth.uid == resource.data.recipientUid
+        && resource.data.status == 'pending'
+        && request.resource.data.status == 'accepted'
+        && request.resource.data.users == resource.data.users
+        && request.resource.data.requesterUid == resource.data.requesterUid
+        && request.resource.data.recipientUid == resource.data.recipientUid;
+
+      allow delete: if isSignedIn() && request.auth.uid in resource.data.users;
+    }
+
+    // Movie & series suggestions between accepted friends
+    match /suggestions/{suggestionId} {
+      allow read: if isSignedIn()
+        && (request.auth.uid == resource.data.toUid || request.auth.uid == resource.data.fromUid);
+
+      allow create: if isSignedIn()
+        && request.resource.data.keys().hasOnly([
+          'fromUid',
+          'fromName',
+          'fromPhoto',
+          'toUid',
+          'media',
+          'note',
+          'seen',
+          'createdAt'
+        ])
+        && request.resource.data.fromUid == request.auth.uid
+        && request.resource.data.toUid is string
+        && request.resource.data.toUid != request.auth.uid
+        && areFriends(request.auth.uid, request.resource.data.toUid)
+        && isOptionalStringOrNull(request.resource.data, 'fromName', 120)
+        && isOptionalStringOrNull(request.resource.data, 'fromPhoto', 2048)
+        && request.resource.data.seen == false
+        && isOptionalStringOrNull(request.resource.data, 'note', 240)
+        && isValidMediaSnapshot(request.resource.data.media)
+        && isOptionalTimestamp(request.resource.data, 'createdAt');
+
+      allow update: if isSignedIn()
+        && request.auth.uid == resource.data.toUid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['seen'])
+        && request.resource.data.seen is bool;
+
+      allow delete: if isSignedIn()
+        && (request.auth.uid == resource.data.toUid || request.auth.uid == resource.data.fromUid);
     }
 
     // Default deny all other collections and subcollections
